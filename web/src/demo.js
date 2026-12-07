@@ -594,6 +594,28 @@ export async function demoRequest(path, options = {}) {
           activation_code: existing ? null : member.activation_code,
         };
       }
+      const memberAction = action?.match(/^members\/([^/]+)(?:\/(reset))?$/);
+      if (memberAction) {
+        const [, uid, sub] = memberAction;
+        if (uid === user.id)
+          throw fail("You cannot modify your own administrator membership here.");
+        const target = state.users.find(
+          (u) => u.id === uid && u.role === "surveyor",
+        );
+        if (!target) throw fail("Surveyor not found.", 404);
+        if (sub === "reset" && method === "POST") {
+          target.active = false;
+          target.password_hash = null;
+          target.activation_code = id();
+          return { user: publicUser(target), activation_code: target.activation_code };
+        }
+        if (!sub && method === "DELETE") {
+          state.memberships = state.memberships.filter(
+            (m) => !(m.project_id === pid && m.user_id === uid),
+          );
+          return { ok: true };
+        }
+      }
       if (action === "forms" && method === "POST") {
         if (input.reviewed) checkSchema(input.questions);
         const form = {
@@ -734,20 +756,34 @@ export async function demoRequest(path, options = {}) {
   });
 }
 
-export async function demoWorkbook(projectId, formId) {
+function normalizeFilters(filters) {
+  if (!filters) return {};
+  return typeof filters === "string" ? { formId: filters } : filters;
+}
+function matchExportResponse(r, f) {
+  if (f.formId && r.form_id !== f.formId) return false;
+  if (f.collectorId && r.collector_id !== f.collectorId) return false;
+  const datePart = (r.received_at || "").slice(0, 10);
+  if (f.from && datePart < f.from) return false;
+  if (f.to && datePart > f.to) return false;
+  return true;
+}
+
+export async function demoWorkbook(projectId, filters) {
+  const f = normalizeFilters(filters);
   const snapshot = await transaction((state) => {
     const user = authenticate(state);
     const project = projectAccess(state, user, projectId, true);
     return {
       project,
       forms: state.forms.filter(
-        (f) =>
-          f.project_id === projectId &&
-          (!formId || f.id === formId) &&
-          f.status !== "draft",
+        (form) =>
+          form.project_id === projectId &&
+          (!f.formId || form.id === f.formId) &&
+          form.status !== "draft",
       ),
       responses: state.responses.filter(
-        (r) => r.project_id === projectId && (!formId || r.form_id === formId),
+        (r) => r.project_id === projectId && matchExportResponse(r, f),
       ),
     };
   });
@@ -895,12 +931,20 @@ export async function workbookFromSnapshot(snapshot) {
   return writeExcelFile(sheets).toBlob();
 }
 
-export async function demoCsv(projectId, formId) {
+export async function demoCsv(projectId, filters) {
+  const f = normalizeFilters(filters);
   return transaction((state) => {
     const user = authenticate(state);
     projectAccess(state, user, projectId, true);
-    const forms = state.forms.filter(f => f.project_id === projectId && (!formId || f.id === formId));
-    return csvFromSnapshot({forms, responses: state.responses.filter(r => r.project_id === projectId)});
+    const forms = state.forms.filter(
+      (form) => form.project_id === projectId && (!f.formId || form.id === f.formId),
+    );
+    return csvFromSnapshot({
+      forms,
+      responses: state.responses.filter(
+        (r) => r.project_id === projectId && matchExportResponse(r, f),
+      ),
+    });
   });
 }
 

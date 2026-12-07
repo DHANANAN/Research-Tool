@@ -33,7 +33,7 @@ RUN --mount=type=secret,id=build_ca \
     install -D -m 0755 /cargo-target/release/research-tool /out/research-tool
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates poppler-utils \
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates poppler-utils tesseract-ocr \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 research \
     && mkdir -p /app/dist /data && chown -R research:research /app /data

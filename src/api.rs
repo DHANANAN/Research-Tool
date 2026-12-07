@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -138,6 +138,8 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/{id}/members",
             get(members).post(create_member),
         )
+        .route("/api/projects/{id}/members/{uid}/reset", post(reset_member))
+        .route("/api/projects/{id}/members/{uid}", delete(revoke_member))
         .route("/api/projects/{id}/forms", post(create_form))
         .route("/api/forms/{id}", put(update_form))
         .route("/api/forms/{id}/publish", post(publish))
@@ -199,7 +201,8 @@ async fn export_csv(
             }
             forms.retain(|f| &f.id == fid);
         }
-        let responses = response_rows(&db, &id, None)?;
+        let mut responses = response_rows(&db, &id, None)?;
+        filter_export_responses(&mut responses, &query);
         db::audit(&db, &u.id, &id, "export.csv", &id)?;
         (forms, responses)
     };
@@ -258,7 +261,7 @@ async fn protect(req: Request, next: Next) -> Response {
         "referrer-policy",
         header::HeaderValue::from_static("no-referrer"),
     );
-    response.headers_mut().insert("content-security-policy",header::HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"));
+    response.headers_mut().insert("content-security-policy",header::HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"));
     if api {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
@@ -600,6 +603,82 @@ async fn create_member(
         json!({"user":member,"activation_code":code,"existing":false}),
     ))
 }
+async fn reset_member(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, uid)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let u = user(&state, &headers)?;
+    let mut db = lock(&state)?;
+    access(&db, &u, &id, true)?;
+    if uid == u.id {
+        return Err(invalid(
+            "Use the operator recovery command to reset your own administrator account.",
+        ));
+    }
+    let member: User = db
+        .query_row(
+            "SELECT u.id,u.login_id,u.name,u.role,u.org_id FROM users u JOIN memberships m ON m.user_id=u.id WHERE m.project_id=?1 AND u.id=?2 AND u.role='surveyor'",
+            params![id, uid],
+            |r| {
+                Ok(User {
+                    id: r.get(0)?,
+                    login_id: r.get(1)?,
+                    name: r.get(2)?,
+                    role: r.get(3)?,
+                    org_id: r.get(4)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(missing)?;
+    let code = auth::random_secret();
+    let tx = db.transaction()?;
+    tx.execute(
+        "UPDATE users SET active=0,password_hash=NULL,activation_hash=?1,activation_expires=?2 WHERE id=?3",
+        params![auth::digest(&code), chrono::Utc::now().timestamp() + 86400, member.id],
+    )?;
+    tx.execute("DELETE FROM sessions WHERE user_id=?1", [&member.id])?;
+    tx.execute(
+        "DELETE FROM login_attempts WHERE login_id=?1",
+        [&member.login_id],
+    )?;
+    db::audit(&tx, &u.id, &id, "member.reset", &member.id)?;
+    tx.commit()?;
+    Ok(Json(json!({"user":member,"activation_code":code})))
+}
+async fn revoke_member(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, uid)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let u = user(&state, &headers)?;
+    let mut db = lock(&state)?;
+    access(&db, &u, &id, true)?;
+    if uid == u.id {
+        return Err(invalid("You cannot remove yourself from your own study."));
+    }
+    let role: String = db
+        .query_row(
+            "SELECT u.role FROM users u JOIN memberships m ON m.user_id=u.id WHERE m.project_id=?1 AND u.id=?2",
+            params![id, uid],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(missing)?;
+    if role != "surveyor" {
+        return Err(invalid("Only surveyor memberships can be removed here."));
+    }
+    let tx = db.transaction()?;
+    tx.execute(
+        "DELETE FROM memberships WHERE project_id=?1 AND user_id=?2",
+        params![id, uid],
+    )?;
+    tx.execute("DELETE FROM sessions WHERE user_id=?1", [&uid])?;
+    db::audit(&tx, &u.id, &id, "member.revoke", &uid)?;
+    tx.commit()?;
+    Ok(Json(json!({"ok":true})))
+}
 #[derive(Deserialize)]
 struct FormInput {
     title: String,
@@ -851,6 +930,24 @@ async fn responses(
 #[derive(Deserialize)]
 struct ExportQuery {
     form_id: Option<String>,
+    collector_id: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+fn filter_export_responses(responses: &mut Vec<Submission>, query: &ExportQuery) {
+    if let Some(cid) = query
+        .collector_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        responses.retain(|r| r.collector_id == cid);
+    }
+    if let Some(from) = query.from.as_deref().filter(|s| !s.trim().is_empty()) {
+        responses.retain(|r| r.received_at.get(..10).is_some_and(|d| d >= from));
+    }
+    if let Some(to) = query.to.as_deref().filter(|s| !s.trim().is_empty()) {
+        responses.retain(|r| r.received_at.get(..10).is_some_and(|d| d <= to));
+    }
 }
 async fn export(
     State(state): State<AppState>,
@@ -871,6 +968,7 @@ async fn export(
             forms.retain(|f| &f.id == form_id);
             responses.retain(|r| &r.form_id == form_id);
         }
+        filter_export_responses(&mut responses, &query);
         db::audit(&db, &u.id, &id, "export.request", &id)?;
         (p, forms, responses)
     };
@@ -917,10 +1015,11 @@ async fn import_text(
         let db = lock(&state)?;
         access(&db, &u, &id, true)?;
     }
-    if input.text.len() > 200_000 || input.text.trim().is_empty() {
-        return Err(invalid(
-            "Provide up to 200,000 characters of questionnaire text.",
-        ));
+    if input.text.trim().is_empty()
+        || input.text.len() > 500_000
+        || input.text.split_whitespace().count() > 20_000
+    {
+        return Err(invalid("Provide up to 20,000 words of questionnaire text."));
     }
     Ok(Json(serde_json::to_value(crate::import::parse_text(
         &input.text,

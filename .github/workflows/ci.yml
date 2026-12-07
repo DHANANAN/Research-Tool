@@ -44,6 +44,7 @@ jobs:
           python3 scripts/smoke.py
           python3 scripts/database_test.py
           node --test api/proxy.test.cjs
+          node --test web/src/document-import.test.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

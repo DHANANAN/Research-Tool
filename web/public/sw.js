@@ -17,7 +17,7 @@ function isPublicAsset(url) {
     url.origin === self.location.origin &&
     !url.search &&
     (SHELL_FILES.includes(url.pathname) ||
-      /^\/assets\/[\w./-]+\.(?:js|css|woff2?|svg|png|webp|jpg|jpeg)$/.test(
+      /^\/assets\/[\w./-]+\.(?:m?js|css|woff2?|svg|png|webp|jpg|jpeg)$/.test(
         url.pathname,
       ))
   );

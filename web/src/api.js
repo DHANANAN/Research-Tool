@@ -55,17 +55,36 @@ export async function api(path, options = {}) {
     );
   return data;
 }
-export async function downloadWorkbook(projectId, formId) {
+function exportQuery(filters) {
+  const params = new URLSearchParams();
+  if (typeof filters === "string") {
+    if (filters) params.set("form_id", filters);
+  } else if (filters) {
+    if (filters.formId) params.set("form_id", filters.formId);
+    if (filters.collectorId) params.set("collector_id", filters.collectorId);
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+function filterFormId(filters) {
+  return typeof filters === "string" ? filters : filters?.formId || "";
+}
+export async function downloadWorkbook(projectId, filters) {
   if (isDemoMode()) {
-    const blob = await demoWorkbook(projectId, formId);
+    const blob = await demoWorkbook(projectId, filters);
     saveWorkbook(blob);
     return;
   }
-  if (firebaseEnabled) { saveWorkbook(await firebaseExport(projectId, formId)); return; }
+  if (firebaseEnabled) {
+    saveWorkbook(await firebaseExport(projectId, filterFormId(filters)));
+    return;
+  }
   let response;
   try {
     response = await fetch(
-      `/api/projects/${projectId}/export.xlsx${formId ? `?form_id=${encodeURIComponent(formId)}` : ""}`,
+      `/api/projects/${projectId}/export.xlsx${exportQuery(filters)}`,
       { credentials: "same-origin", cache: "no-store" },
     );
   } catch {
@@ -94,14 +113,25 @@ function saveWorkbook(blob, filename = "research-responses.xlsx") {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-export async function downloadCsv(projectId, formId) {
+export async function downloadCsv(projectId, filters) {
   let blob;
-  if (isDemoMode()) blob = new Blob([await demoCsv(projectId, formId)], { type: "text/csv;charset=utf-8" });
-  else if (firebaseEnabled) blob = await firebaseExport(projectId, formId, true);
+  if (isDemoMode())
+    blob = new Blob([await demoCsv(projectId, filters)], {
+      type: "text/csv;charset=utf-8",
+    });
+  else if (firebaseEnabled)
+    blob = await firebaseExport(projectId, filterFormId(filters), true);
   else {
-    const response = await fetch(`/api/projects/${projectId}/export.csv${formId ? `?form_id=${encodeURIComponent(formId)}` : ""}`, { credentials: "same-origin", cache: "no-store" });
-    if (!response.ok) throw new ApiError((await response.json().catch(() => null))?.error || "CSV export failed.");
-    if (!(response.headers.get("content-type") || "").includes("text/csv")) throw new ApiError("The server did not return CSV.");
+    const response = await fetch(
+      `/api/projects/${projectId}/export.csv${exportQuery(filters)}`,
+      { credentials: "same-origin", cache: "no-store" },
+    );
+    if (!response.ok)
+      throw new ApiError(
+        (await response.json().catch(() => null))?.error || "CSV export failed.",
+      );
+    if (!(response.headers.get("content-type") || "").includes("text/csv"))
+      throw new ApiError("The server did not return CSV.");
     blob = await response.blob();
   }
   saveWorkbook(blob, "research-answers.csv");

@@ -1,6 +1,12 @@
 import { firebaseEnabled, shareQuestionnaire, publicQuestionnaire, submitPublicQuestionnaire } from "./firebase.js";
 import {WorkspacePreferences, ProfilePicture, ExtraAnswer} from './WorkspaceExtras.jsx';
-import {readDocument, documentSections, parseQuestionnaires} from './document-import.js';
+import {
+  readDocument,
+  documentSections,
+  parseQuestionnaires,
+  countWords,
+  MAX_IMPORT_WORDS,
+} from "./document-import.js";
 import GoldenMoment from './GoldenMoment.jsx';
 import ResponseChart from './ResponseChart.jsx';
 import ParticipantGate from './ParticipantGate.jsx';
@@ -23,12 +29,15 @@ import {
   CloudOff,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
   FileText,
   FolderOpen,
   Globe2,
+  KeyRound,
   LayoutDashboard,
   Leaf,
   LoaderCircle,
@@ -51,6 +60,7 @@ import {
   Trash2,
   Upload,
   UserRound,
+  UserX,
   Users,
   Wifi,
   WifiOff,
@@ -717,6 +727,10 @@ function App() {
               </span>
             </div>
           </div>
+          <div
+            className="view-stage"
+            key={editor ? `editor-${editor.id || "new"}` : screen}
+          >
           {editor ? (
             <FormEditor
               form={editor}
@@ -813,6 +827,7 @@ function App() {
               refresh={refresh}
             />
           )}
+          </div>
         </main>
         <footer className="page-footer">
           <span>Research-Tool · v1.1 · Open source</span>
@@ -895,11 +910,13 @@ function Auth({ onSuccess, online, message }) {
   const [busy, setBusy] = useState(false);
   const [playground, setPlayground] = useState(isDemoMode());
   const [showGuests, setShowGuests] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const set = (key) => (event) =>
     setValues((current) => ({ ...current, [key]: event.target.value }));
   const switchTab = (next) => {
     setTab(next);
     setError("");
+    setShowPassword(false);
   };
   const openGuest = async (loginId) => {
     setBusy(true);
@@ -975,6 +992,7 @@ function Auth({ onSuccess, online, message }) {
         name: "",
         token: "",
       });
+      setShowPassword(false);
       await onSuccess();
     } catch (failure) {
       setError(
@@ -1223,27 +1241,91 @@ function Auth({ onSuccess, online, message }) {
             {["join", "activate"].includes(tab)
               ? "Choose a password"
               : "Password"}
-            <input
-              aria-label={
-                ["join", "activate"].includes(tab)
-                  ? "Choose a password"
-                  : "Password"
-              }
-              required
-              type="password"
-              minLength={tab === "login" ? undefined : 12}
-              autoComplete={
-                tab === "login" ? "current-password" : "new-password"
-              }
-              value={values.password}
-              onChange={set("password")}
-              placeholder={
-                tab === "login"
-                  ? "Enter your password"
-                  : "At least 12 characters"
-              }
-            />
+            <div className="password-field">
+              <input
+                aria-label={
+                  ["join", "activate"].includes(tab)
+                    ? "Choose a password"
+                    : "Password"
+                }
+                required
+                type={showPassword ? "text" : "password"}
+                minLength={tab === "login" ? undefined : 12}
+                maxLength={256}
+                autoComplete={
+                  tab === "login" ? "current-password" : "new-password"
+                }
+                value={values.password}
+                onChange={set("password")}
+                placeholder={
+                  tab === "login"
+                    ? "Enter your password"
+                    : "At least 12 characters"
+                }
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                title={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
           </label>
+          {tab !== "login" && (() => {
+            const pw = values.password;
+            const hasMinLength = pw.length >= 12;
+            const hasMaxLength = pw.length <= 256;
+            const classes = [
+              /[a-z]/.test(pw),
+              /[A-Z]/.test(pw),
+              /[0-9]/.test(pw),
+              /[^A-Za-z0-9]/.test(pw),
+            ].filter(Boolean).length;
+            const hasVariety = classes >= 3;
+            const strength = !pw.length
+              ? { label: "Not set", tone: "neutral" }
+              : !hasMinLength
+                ? { label: "Too short", tone: "amber" }
+                : hasVariety && pw.length >= 14
+                  ? { label: "Strong", tone: "green" }
+                  : { label: "Good", tone: "green" };
+            return (
+              <div className="password-requirements" aria-live="polite">
+                <div className="password-req-head">
+                  <strong>Password requirements</strong>
+                  <span className={`badge ${strength.tone}`}>
+                    {strength.label}
+                  </span>
+                </div>
+                <ul className="password-req-list">
+                  <li className={hasMinLength ? "met" : ""}>
+                    <Check size={13} aria-hidden="true" />
+                    <span>
+                      At least 12 characters ({pw.length}/12) — required
+                    </span>
+                  </li>
+                  <li className={hasVariety ? "met" : ""}>
+                    <Check size={13} aria-hidden="true" />
+                    <span>
+                      Mix uppercase, lowercase, numbers, or symbols (recommended)
+                    </span>
+                  </li>
+                  <li className={pw.length > 0 && hasMaxLength ? "met" : ""}>
+                    <Check size={13} aria-hidden="true" />
+                    <span>Up to 256 characters maximum</span>
+                  </li>
+                </ul>
+                <div className="password-example">
+                  <span>Example password:</span>
+                  <code>River-Survey-2026!</code>
+                </div>
+              </div>
+            );
+          })()}
           <label className="auth-playground-toggle">
             <input
               type="checkbox"
@@ -1758,7 +1840,7 @@ function Forms({
             <Button
               variant="secondary"
               icon={Upload}
-              disabled={!project || !online}
+              disabled={!project || (!online && !isDemoMode())}
               onClick={() => setImportOpen(true)}
             >
               Import questionnaire
@@ -2066,6 +2148,44 @@ function FormEditor({
   const previous = draft.questions
     .slice(0, selected)
     .filter((q) => !["section", "multiple"].includes(q.kind));
+  const downloadQuestionnaire = () => {
+    const lines = [
+      `# ${draft.title || "Questionnaire"}`,
+      "",
+      `Version: ${draft.version} (${draft.status})`,
+      draft.description ? `\n${draft.description}` : "",
+      "",
+    ];
+    let qNum = 0;
+    for (const q of draft.questions) {
+      if (q.kind === "section") {
+        lines.push(`## ${q.label}`, "");
+        continue;
+      }
+      qNum++;
+      const req = q.required ? " *(Required)*" : "";
+      lines.push(`${qNum}. ${q.label}${req} \`[${q.kind}]\``);
+      if (q.kind === "boolean") {
+        lines.push("   - [ ] Yes", "   - [ ] No");
+      } else if (q.choices?.length) {
+        const marker = q.kind === "multiple" ? "[ ]" : "( )";
+        for (const c of q.choices) lines.push(`   ${marker} ${c.label}`);
+      }
+      lines.push("");
+    }
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/markdown;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${(draft.title || "questionnaire").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-v${draft.version}.md`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    notify("Questionnaire Markdown sheet downloaded.");
+  };
   return (
     <>
       <button className="text-button back-link" onClick={back}>
@@ -2085,6 +2205,13 @@ function FormEditor({
             : "Published versions are fixed. Create a revision to change questions without reinterpreting past answers."
         }
       >
+        <Button
+          variant="secondary"
+          icon={Download}
+          onClick={downloadQuestionnaire}
+        >
+          Download questionnaire
+        </Button>
         <Button
           variant="secondary"
           icon={preview ? Settings2 : Smartphone}
@@ -3299,7 +3426,12 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
           <Button
             variant="secondary"
             disabled={!online || !project}
-            onClick={() => onExport(formFilter, true)}
+            onClick={() =>
+              onExport(
+                { formId: formFilter, collectorId: collectorFilter, from, to: until },
+                true,
+              )
+            }
           >
             Export CSV
           </Button>
@@ -3308,7 +3440,14 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
           <Button
             icon={Download}
             disabled={!online || !project}
-            onClick={() => onExport(formFilter)}
+            onClick={() =>
+              onExport({
+                formId: formFilter,
+                collectorId: collectorFilter,
+                from,
+                to: until,
+              })
+            }
           >
             Export Excel
           </Button>
@@ -3631,6 +3770,50 @@ function Team({ project, user, online, notify, refresh }) {
           ? "Existing surveyor assigned to this study. Their current account remains unchanged."
           : "Surveyor account created. Share the one-time activation code securely.",
       );
+    } catch (e) {
+      notify(e.message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const resetMember = async (member) => {
+    if (
+      !window.confirm(
+        `Reset password and sign out ${member.name} (${member.login_id})? They will need a new one-time activation code to sign back in.`,
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      const result = await api(
+        `/api/projects/${project.id}/members/${member.id}/reset`,
+        { method: "POST", body: {} },
+      );
+      setInvitation(result);
+      notify(
+        `New activation code created for ${member.name}. Share it securely.`,
+      );
+    } catch (e) {
+      notify(e.message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const revokeMember = async (member) => {
+    if (
+      !window.confirm(
+        `Remove ${member.name} (${member.login_id}) from this study? Their existing submissions stay preserved.`,
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await api(`/api/projects/${project.id}/members/${member.id}`, {
+        method: "DELETE",
+      });
+      await load();
+      await refresh();
+      notify(`${member.name} was removed from this study.`);
     } catch (e) {
       notify(e.message, true);
     } finally {
@@ -4032,6 +4215,30 @@ function Team({ project, user, online, notify, refresh }) {
                     ? "Manage & export"
                     : "Collect project responses"}
                 </p>
+                {member.role !== "admin" && online && !firebaseEnabled && (
+                  <div className="member-actions">
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      title="Generate password recovery code"
+                      onClick={() => resetMember(member)}
+                    >
+                      <KeyRound size={14} />
+                      Reset access
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button danger-text"
+                      disabled={busy}
+                      title="Revoke study membership"
+                      onClick={() => revokeMember(member)}
+                    >
+                      <UserX size={14} />
+                      Remove
+                    </button>
+                  </div>
+                )}
               </article>
             ))}
           </div>
@@ -4280,109 +4487,161 @@ function InviteModal({ busy, onClose, onSave }) {
   );
 }
 function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
-  const [split,setSplit]=useState(true),[batch,setBatch]=useState([]),[created,setCreated]=useState([]);
+  const [split, setSplit] = useState(true),
+    [batch, setBatch] = useState([]),
+    [created, setCreated] = useState([]);
   const [mode, setMode] = useState("document"),
     [text, setText] = useState(""),
     [file, setFile] = useState(null),
     [busy, setBusy] = useState(false),
+    [progress, setProgress] = useState(null),
     [result, setResult] = useState(null);
+  const wordCount = countWords(text);
   const run = async () => {
     setBusy(true);
+    setProgress(null);
     try {
       let candidate;
-      if (mode === 'document') {
-        if (!file) throw new Error('Choose a DOCX or TXT document.');
-        setText(await readDocument(file));
-        setMode('text');
-        notify('Document extracted. Review the text; use a line containing === between separate questionnaires, then extract each section.');
-        return;
-      } else if (mode === "pdf") {
-        if (!file) throw new Error("Choose a text-based PDF first.");
-        if (file.size > 8 * 1024 * 1024)
+      if (mode === "document") {
+        if (!file)
           throw new Error(
-            "Use a PDF smaller than 8 MB. Split larger documents before import.",
+            "Choose a PDF, Word (.docx), Markdown (.md), or text (.txt) document.",
           );
-        candidate = await api(`/api/projects/${project.id}/import-pdf`, {
-          method: "POST",
-          headers: { "Content-Type": "application/pdf" },
-          body: file,
-        });
+        const extracted = await readDocument(file, setProgress);
+        setText(extracted);
+        const candidates = parseQuestionnaires(extracted, split);
+        setBatch(candidates);
+        setCreated([]);
+        candidate = candidates[0];
       } else {
         if (!text.trim())
           throw new Error(
             "Paste questionnaire text to create a candidate draft.",
           );
-        const candidates=parseQuestionnaires(text,split);
-        setBatch(candidates);setCreated([]);candidate=candidates[0];
+        if (wordCount > MAX_IMPORT_WORDS) {
+          throw new Error(
+            `Pasted text has ${wordCount.toLocaleString()} words, exceeding the ${MAX_IMPORT_WORDS.toLocaleString()}-word maximum.`,
+          );
+        }
+        const candidates = parseQuestionnaires(text, split);
+        setBatch(candidates);
+        setCreated([]);
+        candidate = candidates[0];
       }
       setResult(candidate);
     } catch (e) {
       notify(e.message, true);
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
   return (
-    <Modal title="Turn a document into a draft" onClose={onClose} wide>
+    <Modal title="Turn any document into a draft" onClose={onClose} wide>
       <p className="modal-intro">
-        Import helps with transcription. A researcher still checks every
-        question, choice, consent statement, and rule before publication.
+        Upload PDFs (including scanned pages with automatic OCR), Word (.docx),
+        Markdown (.md), or text files — up to{" "}
+        {MAX_IMPORT_WORDS.toLocaleString()} words. Extracted items remain
+        unpublished until you review them.
       </p>
       {!result ? (
         <>
           <div className="tabs import-tabs">
-            <button className={mode === 'document' ? 'active' : ''} onClick={()=>{setMode('document');setFile(null);}}>Word / Google Docs</button>
             <button
-              className={mode === "pdf" ? "active" : ""}
-              onClick={() => setMode("pdf")}
+              className={mode === "document" ? "active" : ""}
+              disabled={busy}
+              onClick={() => {
+                setMode("document");
+              }}
             >
               <FileText size={15} />
-              Text-based PDF
+              Upload document (PDF, DOCX, MD, TXT)
             </button>
             <button
               className={mode === "text" ? "active" : ""}
+              disabled={busy}
               onClick={() => setMode("text")}
             >
               <ClipboardList size={15} />
               Paste questionnaire text
             </button>
           </div>
-          {mode === 'document' ? <label className="upload-zone"><Upload size={29}/><strong>{file?.name || 'Choose DOCX or TXT'}</strong><span>Google Docs: download as .docx. Legacy .doc: save as .docx. Extracted text is reviewed before import.</span><input type="file" accept=".docx,.txt,.md" onChange={event=>setFile(event.target.files?.[0] || null)}/></label> : mode === "pdf" ? (
+          {mode === "document" ? (
             <label className="upload-zone">
               <Upload size={29} />
               <strong>
-                {file ? file.name : "Choose your questionnaire PDF"}
+                {file?.name ||
+                  "Choose PDF, Word (.docx), Markdown (.md), or TXT"}
               </strong>
               <span>
-                Text-based documents · up to 8 MB · scanned OCR is not supported
+                Automatic OCR for scanned PDFs · Scattered &amp; blocky table
+                detection · Up to 20,000 words (15 MB max)
               </span>
+              <div className="import-format-pills">
+                <span>PDF + OCR</span>
+                <span>DOCX</span>
+                <span>MD</span>
+                <span>TXT</span>
+              </div>
               <input
                 type="file"
-                accept="application/pdf,.pdf"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                accept=".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,.md,.markdown,text/plain,text/markdown"
+                onChange={(event) => setFile(event.target.files?.[0] || null)}
               />
             </label>
           ) : (
             <label>
-              Questionnaire text
+              <div className="import-text-head">
+                <span>Questionnaire text</span>
+                <span
+                  className={`word-counter ${wordCount > MAX_IMPORT_WORDS ? "over" : ""}`}
+                >
+                  {wordCount.toLocaleString()} /{" "}
+                  {MAX_IMPORT_WORDS.toLocaleString()} words
+                </span>
+              </div>
               <textarea
+                aria-label="Questionnaire text"
                 rows="11"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder={
-                  "Study title\n\n1. What would you like to understand?\n2. Which services do you use?"
+                  "Study title\n\nSection 1: Demographics\n1. What is your age in completed years?\n2. Which services do you use? a) Transit  b) Healthcare"
                 }
               />
             </label>
           )}
+          {progress && (
+            <div className="import-progress" role="status">
+              <div className="import-progress-head">
+                <LoaderCircle size={15} className="spin" />
+                <span>{progress.message}</span>
+                <strong>{progress.percent ?? 0}%</strong>
+              </div>
+              <div className="benchmark-track">
+                <div
+                  className="benchmark-fill"
+                  style={{ width: `${progress.percent ?? 15}%` }}
+                />
+              </div>
+            </div>
+          )}
           <Notice>
-            Complex layouts, matrices, and skip logic may not import reliably.
-            Unsupported material needs manual authoring. Source files are not
-            automatically approved research instruments.
+            Scattered layouts, blocky tables, and scanned PDFs are structured
+            into candidate questions and choices automatically. Review every
+            word, type, and skip rule before publishing.
           </Notice>
-          <label className="check-label"><input type="checkbox" checked={split} onChange={event=>setSplit(event.target.checked)}/>Create separate drafts for document sections (otherwise keep one questionnaire)</label>
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={split}
+              onChange={(event) => setSplit(event.target.checked)}
+            />
+            Create separate drafts for document sections (otherwise keep one
+            questionnaire)
+          </label>
           <div className="modal-actions">
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
             <Button
@@ -4391,7 +4650,9 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
               onClick={run}
             >
               {busy
-                ? "Preparing candidate questions…"
+                ? progress?.phase === "ocr"
+                  ? "Running OCR…"
+                  : "Preparing candidate questions…"
                 : "Extract candidate draft"}
             </Button>
           </div>
@@ -4407,6 +4668,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
               <p>
                 {result.questions.length} candidate items · unpublished · review
                 required
+                {wordCount > 0 ? ` · ${wordCount.toLocaleString()} words` : ""}
               </p>
             </div>
           </div>
@@ -4421,20 +4683,72 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             </div>
           )}
           <div className="import-question-list">
-            {batch.length>1 && <label>Preview questionnaire<select value={batch.indexOf(result)} onChange={event=>setResult(batch[Number(event.target.value)])}>{batch.map((item,index)=><option key={index} value={index}>{item.title} · {item.questions.filter(q=>q.kind!=='section').length} questions</option>)}</select></label>}
+            {batch.length > 1 && (
+              <label>
+                Preview questionnaire
+                <select
+                  value={batch.indexOf(result)}
+                  onChange={(event) =>
+                    setResult(batch[Number(event.target.value)])
+                  }
+                >
+                  {batch.map((item, index) => (
+                    <option key={index} value={index}>
+                      {item.title} ·{" "}
+                      {item.questions.filter((q) => q.kind !== "section").length}{" "}
+                      questions
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {result.questions.map((q, i) => (
               <div key={i}>
                 <span>{String(i + 1).padStart(2, "0")}</span>
                 <p>{q.label}</p>
                 <small>
                   {TYPES.find((t) => t[0] === q.kind)?.[1] || q.kind}
-                  {q.choices.length>0 && ` · ${q.choices.map(choice=>choice.label).join(' / ')}`}
+                  {q.choices.length > 0 &&
+                    ` · ${q.choices.map((choice) => choice.label).join(" / ")}`}
                 </small>
               </div>
             ))}
           </div>
           <div className="modal-actions">
-            {batch.length>0 && <Button disabled={busy || created.length===batch.length} onClick={async()=>{setBusy(true);try{for(let index=0;index<batch.length;index++){if(created.includes(index))continue;await api(`/api/projects/${project.id}/forms`,{method:'POST',body:{...batch[index],reviewed:false}});setCreated(previous=>[...previous,index]);}await onBatchCreated?.();notify(`${batch.length} questionnaire drafts created. Review and publish each one before sharing.`);onClose();}catch(error){notify(`Import stopped: ${error.message}. Created drafts are retained; retry continues remaining items.`,true);}finally{setBusy(false);}}}>{busy?'Creating drafts…':`Create ${batch.length} questionnaire draft${batch.length===1?'':'s'}`}</Button>}
+            {batch.length > 0 && (
+              <Button
+                disabled={busy || created.length === batch.length}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    for (let index = 0; index < batch.length; index++) {
+                      if (created.includes(index)) continue;
+                      await api(`/api/projects/${project.id}/forms`, {
+                        method: "POST",
+                        body: { ...batch[index], reviewed: false },
+                      });
+                      setCreated((previous) => [...previous, index]);
+                    }
+                    await onBatchCreated?.();
+                    notify(
+                      `${batch.length} questionnaire drafts created. Review and publish each one before sharing.`,
+                    );
+                    onClose();
+                  } catch (error) {
+                    notify(
+                      `Import stopped: ${error.message}. Created drafts are retained; retry continues remaining items.`,
+                      true,
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {busy
+                  ? "Creating drafts…"
+                  : `Create ${batch.length} questionnaire draft${batch.length === 1 ? "" : "s"}`}
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => setResult(null)}>
               Try another document
             </Button>
