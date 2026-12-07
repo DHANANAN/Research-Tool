@@ -234,7 +234,7 @@ pub fn parse_text(text: &str) -> ImportResult {
 
     let mut unmatched = 0;
     let mut saw_checkbox_for_last = false;
-    for (idx, line) in expanded_lines.iter().enumerate() {
+    for line in &expanded_lines {
         let line = line.trim();
         if line.is_empty() {
             continue;
@@ -296,7 +296,7 @@ pub fn parse_text(text: &str) -> ImportResult {
             } else {
                 unmatched += 1;
             }
-        } else if idx > 0 && is_section_heading(line) {
+        } else if is_section_heading(line) {
             if result.questions.len() < 200 {
                 let heading = line.trim_start_matches('#').trim().to_string();
                 result.questions.push(Question {

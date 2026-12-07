@@ -4489,6 +4489,7 @@ function InviteModal({ busy, onClose, onSave }) {
 function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
   const [split, setSplit] = useState(true),
     [batch, setBatch] = useState([]),
+    [selectedIndexes, setSelectedIndexes] = useState([]),
     [created, setCreated] = useState([]);
   const [mode, setMode] = useState("document"),
     [text, setText] = useState(""),
@@ -4497,6 +4498,25 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
     [progress, setProgress] = useState(null),
     [result, setResult] = useState(null);
   const wordCount = countWords(text);
+  const toggleSelected = (index) => {
+    setSelectedIndexes((prev) =>
+      prev.includes(index)
+        ? prev.filter((i) => i !== index)
+        : [...prev, index].sort((a, b) => a - b),
+    );
+  };
+  const updateBatchTitle = (index, titleValue) => {
+    setBatch((prev) =>
+      prev.map((item, idx) =>
+        idx === index ? { ...item, title: titleValue } : item,
+      ),
+    );
+  };
+  const totalQuestions = batch.reduce(
+    (sum, item) =>
+      sum + item.questions.filter((q) => q.kind !== "section").length,
+    0,
+  );
   const run = async () => {
     setBusy(true);
     setProgress(null);
@@ -4511,6 +4531,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
         setText(extracted);
         const candidates = parseQuestionnaires(extracted, split);
         setBatch(candidates);
+        setSelectedIndexes(candidates.map((_, i) => i));
         setCreated([]);
         candidate = candidates[0];
       } else {
@@ -4525,6 +4546,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
         }
         const candidates = parseQuestionnaires(text, split);
         setBatch(candidates);
+        setSelectedIndexes(candidates.map((_, i) => i));
         setCreated([]);
         candidate = candidates[0];
       }
@@ -4664,10 +4686,15 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
               <FileCheck2 size={24} />
             </span>
             <div>
-              <h3>{result.title || "Candidate draft ready"}</h3>
+              <h3>
+                {batch.length > 1
+                  ? `Checkpoint: ${batch.length} candidate questionnaires`
+                  : batch[0]?.title || "Candidate draft ready"}
+              </h3>
               <p>
-                {result.questions.length} candidate items · unpublished · review
-                required
+                {batch.length > 1
+                  ? `${selectedIndexes.length} of ${batch.length} selected · ${totalQuestions} questions total`
+                  : `${totalQuestions} extracted questions · unpublished · review required`}
                 {wordCount > 0 ? ` · ${wordCount.toLocaleString()} words` : ""}
               </p>
             </div>
@@ -4682,79 +4709,147 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
               </ul>
             </div>
           )}
-          <div className="import-question-list">
-            {batch.length > 1 && (
-              <label>
-                Preview questionnaire
-                <select
-                  value={batch.indexOf(result)}
-                  onChange={(event) =>
-                    setResult(batch[Number(event.target.value)])
-                  }
+          {batch.length > 1 && (
+            <div className="checkpoint-toolbar">
+              <span>
+                Choose which sections to save as separate questionnaire drafts
+                and adjust titles if needed:
+              </span>
+              <div className="checkpoint-bulk">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setSelectedIndexes(batch.map((_, i) => i))}
                 >
-                  {batch.map((item, index) => (
-                    <option key={index} value={index}>
-                      {item.title} ·{" "}
-                      {item.questions.filter((q) => q.kind !== "section").length}{" "}
-                      questions
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {result.questions.map((q, i) => (
-              <div key={i}>
-                <span>{String(i + 1).padStart(2, "0")}</span>
-                <p>{q.label}</p>
-                <small>
-                  {TYPES.find((t) => t[0] === q.kind)?.[1] || q.kind}
-                  {q.choices.length > 0 &&
-                    ` · ${q.choices.map((choice) => choice.label).join(" / ")}`}
-                </small>
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setSelectedIndexes([])}
+                >
+                  Clear
+                </button>
               </div>
-            ))}
+            </div>
+          )}
+          <div className="checkpoint-list">
+            {batch.map((item, index) => {
+              const checked = selectedIndexes.includes(index);
+              const qCount = item.questions.filter(
+                (q) => q.kind !== "section",
+              ).length;
+              const sCount = item.questions.filter(
+                (q) => q.kind === "section",
+              ).length;
+              return (
+                <div
+                  key={index}
+                  className={`checkpoint-card ${checked ? "selected" : ""}`}
+                >
+                  <div className="checkpoint-card-head">
+                    <input
+                      type="checkbox"
+                      aria-label={`Include ${item.title}`}
+                      checked={checked}
+                      onChange={() => toggleSelected(index)}
+                    />
+                    <input
+                      className="checkpoint-title-input"
+                      aria-label={`Questionnaire ${index + 1} title`}
+                      value={item.title}
+                      onChange={(e) => updateBatchTitle(index, e.target.value)}
+                    />
+                    <span className="badge">
+                      {qCount} {qCount === 1 ? "question" : "questions"}
+                      {sCount > 0 ? ` · ${sCount} sec` : ""}
+                    </span>
+                  </div>
+                  <details
+                    className="checkpoint-details"
+                    open={batch.length === 1 || index === 0}
+                  >
+                    <summary>
+                      Inspect {item.questions.length} extracted items
+                    </summary>
+                    <div className="import-question-list">
+                      {item.questions.map((q, i) => (
+                        <div key={i}>
+                          <span>{String(i + 1).padStart(2, "0")}</span>
+                          <p>{q.label}</p>
+                          <small>
+                            {TYPES.find((t) => t[0] === q.kind)?.[1] || q.kind}
+                            {q.choices.length > 0 &&
+                              ` · ${q.choices.map((choice) => choice.label).join(" / ")}`}
+                          </small>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                </div>
+              );
+            })}
           </div>
           <div className="modal-actions">
-            {batch.length > 0 && (
-              <Button
-                disabled={busy || created.length === batch.length}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    for (let index = 0; index < batch.length; index++) {
-                      if (created.includes(index)) continue;
-                      await api(`/api/projects/${project.id}/forms`, {
-                        method: "POST",
-                        body: { ...batch[index], reviewed: false },
-                      });
-                      setCreated((previous) => [...previous, index]);
+            <Button
+              disabled={busy || selectedIndexes.length === 0}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  let countCreated = 0;
+                  for (const index of selectedIndexes) {
+                    if (created.includes(index)) {
+                      countCreated++;
+                      continue;
                     }
-                    await onBatchCreated?.();
-                    notify(
-                      `${batch.length} questionnaire drafts created. Review and publish each one before sharing.`,
-                    );
-                    onClose();
-                  } catch (error) {
-                    notify(
-                      `Import stopped: ${error.message}. Created drafts are retained; retry continues remaining items.`,
-                      true,
-                    );
-                  } finally {
-                    setBusy(false);
+                    const payload = batch[index];
+                    await api(`/api/projects/${project.id}/forms`, {
+                      method: "POST",
+                      body: { ...payload, reviewed: false },
+                    });
+                    countCreated++;
+                    setCreated((previous) => [...previous, index]);
                   }
-                }}
+                  await onBatchCreated?.();
+                  notify(
+                    `${countCreated} questionnaire draft${countCreated === 1 ? "" : "s"} created. Review and publish before sharing.`,
+                  );
+                  onClose();
+                } catch (error) {
+                  notify(
+                    `Import stopped: ${error.message}. Created drafts are retained; retry continues remaining items.`,
+                    true,
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy
+                ? "Creating drafts…"
+                : `Create ${selectedIndexes.length} questionnaire draft${selectedIndexes.length === 1 ? "" : "s"}`}
+            </Button>
+            <Button
+              variant="secondary"
+              icon={ArrowLeft}
+              onClick={() => {
+                setResult(null);
+                setBatch([]);
+                setSelectedIndexes([]);
+                setCreated([]);
+              }}
+            >
+              Back to source
+            </Button>
+            {selectedIndexes.length === 1 && (
+              <Button
+                variant="secondary"
+                icon={Settings2}
+                onClick={() => onImported(batch[selectedIndexes[0]])}
               >
-                {busy
-                  ? "Creating drafts…"
-                  : `Create ${batch.length} questionnaire draft${batch.length === 1 ? "" : "s"}`}
+                Open in editor
               </Button>
             )}
-            <Button variant="secondary" onClick={() => setResult(null)}>
-              Try another document
-            </Button>
-            <Button icon={Settings2} onClick={() => onImported(result)}>
-              Open editable draft
-            </Button>
           </div>
         </>
       )}
