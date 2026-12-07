@@ -59,8 +59,9 @@ test("enforces 20,000-word limit and reads Markdown files", async () => {
   assert.equal(drafts[0].questions[0].kind, "boolean");
 });
 
-test("extracts real multi-section ICSSR 57-question document accurately under 200 items", () => {
-  const icssrDoc = `Study Title: Smart Cities, Silent Citizens — The Impact of “Digital-by-Default” Governance on the Autonomy and Well-being of the Oldest Old Population
+test("ignores starting preamble and extracts all 57 questions across 8 sections from realistic 13-page PDF tables", () => {
+  const icssrPdfDoc = `Stakeholder: Oldest Old Person
+Study Title: Smart Cities, Silent Citizens — The Impact of “Digital-by-Default” Governance on the Autonomy and Well-being of the Oldest Old Population
 Funding Body:\tIndian Council of Social Science Research (ICSSR), Major Research Project 2025-26
 Principal Investigator:\tDr. Prem Chand
 Associate Professor, NLU Delhi
@@ -68,233 +69,357 @@ Research Associate:\tMs. Kaveri
 NLU Delhi
 Institution\tNational Law University, Delhi
 Date\t
-
 Respondent Name:\t
 Respondent City:\t
-
 What is this study about?
--\tThis is an academic research project studying how new digital services introduced in Smart Cities — such as mobile apps, QR codes, online portals, and digital kiosks — affect the daily lives, independence, and well-being of older persons above the age of 75.
+-\tThis is an academic research project studying how new digital services introduced in Smart Cities affect older persons above the age of 75.
 What will you be asked to do?
--\tAnswer a set of questions about your experiences using (or trying to use) digital services in your city. This takes approximately 30-35 minutes.
--\tAll participation is entirely voluntary.
+-\tAnswer a set of questions about your experiences.
 Will your answers be kept private?
 -\tYes. Your name will never appear on any research document.
 Is participation voluntary?
 -\tYes. You may withdraw at any time.
 
+Stakeholder: Oldest Old Person
 INFORMED CONSENT FORM
-
 I understand that I am being invited to participate as a respondent in an ICSSR-funded academic research project.
-
 Consent Declaration
 As a person in ‘75 and above’ age group and as a resident of this smart city, I am a valid respondent for this study.\tYES\tNO
 My participation is entirely voluntary.\tYES\tNO
 My responses will be used for academic research and policy analysis only and not for any commercial use.\tYES\tNO
 
+Stakeholder: Oldest Old Person
 STRUCTURED QUESTIONNAIRE
-
 Section I: Socio demographic profile
-1.\t\tCurrent age - \t
+1.\tCurrent age -
 ____________
-2.\t\tGender- \ta.\tFemale
-b.\tMale
-c.\tThird Gender
-d.\tPrefer Not to Say
-3.\t\tMother tongue/First Language- \t
-_____________________
-4.\t\tHighest Level of formal education completed\ta.\tPost graduation
-b.\tUnder graduation
-c.\tHigher secondary (completed class 12)
-d.\tSecondary (completed class 10)
-e.\tPrimary school (completed class 5)
-f.\tNo formal education
-5.\t\tCurrent living arrangement \ta.\tAlone
-b.\tWith spouse
-c.\tWith Adult Children or Grandchildren or a family member
-d.\tOld age home (govt.)
-e.\tOld age home (private)
-f.\tNGO
-g.\tOther: ___________________________
-6.\t\tHow long have you been living in the smart city region of your city?\ta.\tMore than 10 years
-b.\tBetween 5-10 years
-c.\tLess than 5 years
-d.\tLess than 1 year
-7.\t\tPrimary source of monthly income \ta.\tGovernment pension (central/state)
-b.\tPrivate/employer pension
-c.\tFamily-aided financial support
-d.\tOwn savings
-e.\tInvesting
-f.\tFreelance
-g.\tRental earnings
-h.\tGovernment welfare scheme
-i.\tOther: _______________________
-8.\t\tEstimate monthly income (including all sources) \ta.\tEqual to or Below Rs. 10,000
-b.\tBetween Rs.10,000 to Rs. 20,000
-c.\tBetween Rs.20,000 to Rs.30,000
-d.\tBetween Rs.30,000 to Rs.40,000
-e.\tBetween Rs.40,000 to Rs.50,000
-f.\tAbove Rs.50,000
+2.\tGender-\ta. Female
+b. Male
+c. Third Gender
+d. Prefer Not to Say
+3.\tMother\ttongue/First
+Language-
+4.\tHighest Level of formal\ta. Post graduation
+education completed\tb. Under graduation
+c. Higher secondary (completed class 12)
+d. Secondary (completed class 10)
+e. Primary school (completed class 5)
+f. No formal education
+5.\tCurrent\tliving\ta. Alone
+arrangement\tb. With spouse
+c. With Adult Children or Grandchildren or a
+family member
+d. Old age home (govt.)
+e. Old age home (private)
+f. NGO
+g. Other: ___________________________
+6.\tHow long have you been\ta. More than 10 years
+living in the smart city\tb. Between 5-10 years
+region of your city?\tc. Less than 5 years
+d. Less than 1 year
+7.\tPrimary source of monthly\ta. Government pension (central/state)
+income\tb. Private/employer pension
+c. Family-aided financial support (from
+wife/husband or adult children or other family
+members)
+d. Own savings
+e. Investing
+f. Freelance
+g. Rental earnings
+h. Government welfare scheme
+i. Other: _______________________
+8.\tEstimate monthly income\ta. Equal to or Below Rs. 10,000
+(including all sources)\tb. Between Rs.10,000 to Rs. 20,000
+Stakeholder: Oldest Old Person
+c. Between Rs.20,000 to Rs.30,000
+d. Between Rs.30,000 to Rs.40,000
+e. Between Rs.40,000 to Rs.50,000
+f. Above Rs.50,000
 
 Section II: General Health profile
-9.\t\tHow would you describe your general health currently? \ta.\tFeeling very healthy
-b.\tFeeling healthy
-c.\tFeeling moderately healthy
-d.\tFeeling less healthy
-e.\tFeeling not at all healthy
-10.\t\tDo you have these difficulties? (multiple can be marked) \ta.\tVisual difficulty
-b.\tHearing difficulty
-c.\tMemory difficulty
-d.\tMovement-related difficulty
-e.\tNone of the above
-11.\t\tIs the difficulty(s) experienced by you of chronic or acute nature? \ta.\tChronic
-b.\tAcute
-c.\tNone of the above
-12.\t\tDo you have a paid or unpaid caregiver? \ta.\tPaid caregiver
-b.\tUnpaid caregiver
-c.\tNo caregiver
-13.\t\tIs it full-time or part-time care? \ta.\tFull-time
-b.\tPart-time
-c.\tNo caregiver
+9.\tHow would you describe your general\ta. Feeling very healthy
+health currently?\tb. Feeling healthy
+c. Feeling moderately healthy
+d. Feeling less healthy
+e. Feeling not at all healthy
+10.\tDo you have these difficulties?\ta. Visual difficulty
+(multiple can be marked)\tb. Hearing difficulty
+c. Memory difficulty
+d. Movement-related difficulty
+e. None of the above
+11.\tIs the difficulty(s) experienced by you\ta. Chronic
+of chronic or acute nature?\tb. Acute
+c. None of the above
+12.\tDo you have a paid or unpaid\ta. Paid caregiver
+caregiver?\tb. Unpaid caregiver
+c. No caregiver
+13.\tIs it full-time or part-time care?\ta. Full-time
+b. Part-time
+c. No caregiver
 
 Section III: Digital Devices Ownership and Exposure
-14.\t\tDo you own a smartphone having internet access/Wi-Fi? \ta.\tYes b.\tNo
-15.\t\tDo you use and access a smartphone having internet access/Wi-Fi? \ta.\tYes
-b.\tNo
-16.\t\tAre you able to operate your smartphone by your own, or require help from someone else?\ta.\tBy myself
-b.\tRequire some assistance with few aspects
-c.\tRequire lot of assistance
-d.\tDo not own or access smartphone
-17.\t\tDo you access and use any other kinds of digital device? \ta.\tComputer/Laptop
-b.\tTelevision
-c.\tDigital Kiosk
-d.\tATM Machine
-e.\tFitness smartwatch
-f.\tFitness Tracker
-g.\tNone of the following
-h.\tOther: _________________
-18.\t\tAre you able to operate this digital device by your own, or require help from someone else?\ta.\tBy myself
-b.\tRequire some assistance with few aspects
-c.\tRequire lot of assistance
-d.\tDo not access or use any of these devices
-19.\t\tOn a scale of 1 to 5, do you think that You can lead your life easily nowadays, without using some kind of digital device access? \ta.\tvery easy
-b.\teasy
-c.\tneutral
-d.\tnot easy
-e.\tdifficult
+14.\tDo you own a smartphone having\ta. Yes
+internet access/Wi-Fi?\tb. No
+15.\tDo you use and access a smartphone\ta. Yes
+having internet access/Wi-Fi?\tb. No
+16.\tAre you able to operate your\ta. By myself
+smartphone by your own, or require\tb. Require some assistance with few
+help from someone else?\taspects
+c. Require lot of assistance
+d. Do not own or access smartphone
+17.\tDo you access and use any other kinds\ta. Computer/Laptop
+of digital device?\tb. Television
+c. Digital Kiosk (like in banks or
+library or hospital)
+d. ATM Machine
+Stakeholder: Oldest Old Person
+e. Fitness smartwatch
+f. Fitness Tracker
+g. None of the following
+h. Other: _________________
+18.\tAre you able to operate this digital\ta. By myself
+device by your own, or require help\tb. Require some assistance with few
+from someone else?\taspects (of these devices).
+c. Require lot of assistance
+d. Do not access or use any of these
+devices
+19.\tOn a scale of 1 to 5, do you think that\ta. very easy
+You can lead your life easily\tb. easy
+nowadays, without using some kind of\tc. neutral
+digital device access?\td. not easy
+e. difficult
 
 Section IV: Awareness/Usage of INDORE Smart City Mission Services
 (CIRCLE YOUR SELECTED OPTION)
-\tParameters
-\tSmart city service name
-\tAwareness\tUsage\tFamiliarity with operating the service\tEase of Use
-20.\t\tIndore-311 App \tNot at all aware
-\tNever\tNot at all familiar\tVery difficult
-\t\tSlightly aware\tRarely\tSlightly familiar\tDifficult
-\t\tModerately aware\tOccasionally\tModerately familiar\tNeither easy nor difficult
+Parameters
+Smart city service\tAwareness\tUsage\tFamiliarity\tEase of Use
+name\t\t\twith
+\t\t\toperating the
+\t\t\tservice
+20.\tIndore-311 App\tNot at all\tNever\tNot at all\tVery difficult
+\taware\t\tfamiliar
+\tSlightly aware\tRarely\tSlightly\tDifficult
+\t\t\tfamiliar
+\tModerately\tOccasionally\tModerately\tNeither easy
+\taware\t\tfamiliar\tnor difficult
+\tVery aware\tFrequently\tVery familiar\tEasy
+\tExtremely\tVery\tExtremely\tVery easy
+\taware\tFrequently\tfamiliar
+21.\tIntelligent\tNot at all\tNever\tNot at all\tVery difficult
+\tTransportation\taware\t\tfamiliar
+Stakeholder: Oldest Old Person
+\tSystem (ITS)\tSlightly aware\tRarely\tSlightly\tDifficult
+\tConsisting of:\t\t\tfamiliar
+\t(1) Adaptive Traffic\tModerately\tOccasionally\tModerately\tNeither easy
+\tControl System (ATCS)\taware\t\tfamiliar\tnor difficult
+\t(2) Electronic\tVery aware\tFrequently\tVery familiar\tEasy
+\tPayment\tExtremely\tVery\tExtremely\tVery easy
+\t(3) Variable\taware\tFrequently\tfamiliar
+\tMessage Sign Boards (VMSB)
+\t(4) Emergency Call Box (ECB),
+\t(5) Public Address (PA) system,
+\t(6) Video Management System
+22.\tPataa App\tNot at all\tNever\tNot at all\tVery difficult
+\t(Digital structured\taware\t\tfamiliar
+\taddressing, QR-\tSlightly aware\tRarely\tSlightly\tDifficult
+\tBased Digital\t\t\tfamiliar
+\tAddress)\tModerately\tOccasionally\tModerately\tNeither easy
+\t\taware\t\tfamiliar\tnor difficult
 \t\tVery aware\tFrequently\tVery familiar\tEasy
-\t\tExtremely aware\tVery Frequently\tExtremely familiar\tVery easy
-21.\t\tIntelligent Transportation System (ITS)
-Consisting   of:
-(1) Adaptive Traffic Control System (ATCS)
-(2) Electronic Payment
-(3) Variable Message Sign Boards (VMSB)
-(4) Emergency Call Box (ECB),
-(5) Public Address (PA) system,
-(6) Video Management System\tNot at all aware
-\tNever\tNot at all familiar\tVery difficult
-\t\tSlightly aware\tRarely\tSlightly familiar\tDifficult
-\t\tModerately aware\tOccasionally\tModerately familiar\tNeither easy nor difficult
-\t\tVery aware\tFrequently\tVery familiar\tEasy
-\t\tExtremely aware\tVery Frequently\tExtremely familiar\tVery easy
-22.\t\tPataa App (Digital structured addressing)\tNot at all aware\tNever
-23.\t\tCity Bus Pass App\tNot at all aware\tNever
-24.\t\tChalo App\tNot at all aware\tNever
-25.\t\tIndore One App\tNot at all aware\tNever
-26.\t\tSmart Parking System\tNot at all aware\tNever
-27.\t\tPublic Bike Sharing\tNot at all aware\tNever
-28.\t\tSmart Health Cards\tNot at all aware\tNever
+\t\tExtremely\tVery\tExtremely\tVery easy
+\t\taware\tFrequently\tfamiliar
+Smart city service\tAwareness\tUsage\tFamiliarity\tEase of Use
+name\t\t\twith operating the
+\t\t\tservice
+23.\tChalo App\tNot at all\tNever\tNot at all\tVery difficult
+\t(live tracking of all\taware\t\tfamiliar
+\tbus routes)\tSlightly aware\tRarely\tSlightly\tDifficult
+Stakeholder: Oldest Old Person
+\taware\t\tfamiliar\tnor difficult
+\tVery aware\tFrequently\tVery familiar\tEasy
+\tExtremely\tVery\tExtremely\tVery easy
+\taware\tFrequently\tfamiliar
+Stakeholder: Oldest Old Person
+\tSmart city service name\tAwareness\tUsage\tEase of Use
+24.\tInstallation of Energy Efficient LED Street Lighting with Smart Controls in various wards in Pan City Indore\tNot at all aware\tNever\tVery difficult
+25.\tInstallation of Lifts and Elevators in various buildings\tNot at all aware\tNever\tVery difficult
+26.\tWater Purifier & Cooler at 100 Locations in Indore\tNot at all aware\tNever\tVery difficult
+27.\tWaste bottle compaction with reverse vending machine\tNot at all aware\tNever\tVery difficult
+\tSmart city service name\tAwareness\tUsage\tEase of Use
+Stakeholder: Oldest Old Person
+28.\tDoor to Door Waste Transportation Vehicle\tNot at all aware\tNever\tVery difficult
 
-Section V: Digital Exclusion & Barriers
-29.\t\tHave you faced difficulty in accessing essential city services because they shifted online?\ta.\tYes b.\tNo
-f.\tLack of digital skills
-g.\tFear of online fraud
-h.\tComplex app interface
-i.\tLanguage barrier
-j.\tSmall font size
-k.\tPoor eyesight
-l.\tNo family help
-m.\tPoor internet
-n.\tPrefer in-person
-o.\tOther: ____________
-30.\t\tWhich service caused the biggest barrier?\t____________
+Section V: Perception and Usage of Digitally-provided Government Services
+29.\tHave you ever experienced that a particular Government service has become only digitally available?\ta. yes, more than once
+b. yes, once.
+c. Yes, but someone else did it for me or helped me.
+d. No, this has never happened.
+e. I don't know
+30.\tHave you ever been unable to access a government service due to it becoming digitalised?\ta. yes, more than once
+b. yes, once.
+c. Yes, but someone else did it for me or helped me.
+d. No, this has never happened.
+e. I don't know
+31.\tDo you think a digitally-provided government service is something you should be able to access independently?\ta. Strongly agree
+b. Agree
+c. Neutral
+d. Disagree
+e. Strongly disagree
+32.\tDo you think you can confidently identify if a message or a call sent to you, in trying to commit fraud/scam?\ta. Strongly agree
+b. Agree
+c. Neutral
+d. Disagree
+e. Strongly disagree
+33.\tDo you think digital availability of government services has improved the accessibility of such services, by you?\ta. Strongly agree
+b. Agree
+c. Neutral
+d. Disagree
+e. Strongly disagree
+34.\tHave you ever gotten to know about a government welfare scheme or service, benefitting you or people your age, by digital device or platforms?\ta. yes, more than once
+b. yes, once.
+c. Yes, but someone else did it
+for me or helped me.
+Stakeholder: Oldest Old Person
+d. No, this has never happened.
+e. I don't know
+35.\tHave you ever accessed your government welfare benefits or schemes through their online portals or apps?\tf. yes, more than once
+g. yes, once.
+h. Yes, but someone else did it for me or helped me.
+i. No, this has never happened.
+j. I don't know
+36.\tHave you ever missed out or opted out of any services due to digital-access difficulties/lack of knowledge?\tk. yes, more than once
+l. yes, once.
+m. Yes, but someone else did it for me or helped me.
+n. No, this has never happened.
+o. I don't know
+37.\tIf yes, mark what kind of services that you missed-out or opted-out of, for digital-access issues?\ta. Medical appointments or checkups
+b. Government pension/
+financial benefits
+c. Utility payments
+d. Travel/Public Transport
+e. Public infrastructure
+f. Other: _________________
+g. Not Applicable.
+38.\tIf you have ever stopped going to a specific public place only due to the digital nature or digital ability required to access the place, kindly mark (multiple can be ticked).\ta. Government office
+b. Banks
+c. ATM
+d. Public Transport
+e. Public Hospital
+f. Others: _________________
+g. Not applicable.
 
-Section VI: Psychological Autonomy & Well-being
-Statement\tStrongly Disagree\tDisagree\tNeutral\tAgree\tStrongly Agree
-39.\t\tI feel independent when using city services.\t1\t2\t3\t4\t5
-40.\t\tI feel left behind by rapid digitization.\t1\t2\t3\t4\t5
+Stakeholder: Oldest Old Person
+Section VI: Anxiety relating to Digitally-provided Services
+\tStatement\tStrongly Disagree\tDisagree\tNeutral\tAgree\tStrongly Agree
+39.\tI feel nervous or worried when I am asked to use a government app, website, or digital kiosk to do something.
+40.\tI am afraid that I will make a mistake and something bad will happen — like losing money or important data — when I use digital services.
+41.\tWhen I am not able to complete a task on a digital device, I feel ashamed or embarrassed in front of others.
+42.\tI have stopped going to certain public places or stopped trying to access certain services because I cannot use the digital systems required.
+43.\tI feel that the new digital systems in this city were not designed with people like me in mind.
+44.\tWhen a family member or neighbour has to help me complete a digital task, I feel like a burden to them.
+45.\tI feel more disconnected from city life than I did ten years ago, because so many things have moved to apps and online systems.
+\tStatement\tStrongly Disagree\tDisagree\tNeutral\tAgree\tStrongly Agree
+46.\tI feel angry or frustrated when a service I used to access easily at an office has moved to an app or online-only system.
+47.\tThinking about having to use a touchscreen or digital device
+Stakeholder: Oldest Old Person
+for something important — like banking or a medical appointment — makes me feel stressed.
 Sum of all score\t
 Total Score\t
 
-Section VII: Trust & Privacy
-48.\t\tI trust digital city portals with my personal data.\t1\t2\t3\t4\t5
+Section VII: Dignity Perception Scale
+\tStatement\tStrongly Disagree\tDisagree\tNeutral\tAgree\tStrongly Agree
+48.\tI feel that this city respects my ability to participate in public life independently, as an older person.
+49.\tI feel that my personal dignity is affected when I cannot access services that others access easily through phones or apps.
+50.\tI feel the government has taken adequate steps to ensure that older people like me are not left behind by new technology.
+Stakeholder: Oldest Old Person
+\tStatement\tStrongly Disagree\tDisagree\tNeutral\tAgree\tStrongly Agree
+51.\tHaving to constantly depend on others for tasks I should be able to do myself makes me feel less respected as a person.
+52.\tI feel that digital systems in this city have taken away some of my freedom and independence.
+53.\tI feel that the people who design city services understand the needs and limitations of older persons like me.
 Sum of score\t
 Total score\t
 
-Section VIII: Policy Recommendations
-54.\t\tShould cities retain physical counters alongside digital portals?\ta.\tYes b.\tNo
-55.\t\tAny suggestions for improving digital services for elderly citizens?\t____________
+Section VIII: Digital Literacy efforts
+54.\tAre you aware that digital literacy programmes are available for you?\ta. Yes
+b. No
+c. I am not sure
+55.\tHave you ever attended a formal digital literacy programme/trial-class/ workshop/certificate course/ training session organised by government/NGO/private persons?\ta. Yes, more than once.
+d. Yes, once.
+e. No, I have never.
+f. Not applicable.
+56.\tIf yes, do you think such a digital literacy programme has benefitted you in accessing and using your digital device better?\ta. Strongly agree
+b. Agree
+c. Neutral
+d. Disagree
+e. Strongly disagree
+f. Not applicable.
+57.\tIf no, do you think such formal training in digital literacy can benefit you?\ta. Strongly agree
+b. Agree
+c. Neutral
+d. Disagree
+e. Strongly disagree
 `;
 
-  const unified = parseQuestionnaires(icssrDoc, false);
+  const unified = parseQuestionnaires(icssrPdfDoc, false);
   assert.equal(unified.length, 1);
   assert.match(unified[0].title, /Smart Cities, Silent Citizens/);
   const items = unified[0].questions;
-  const nonSections = items.filter((q) => q.kind !== "section");
   const sections = items.filter((q) => q.kind === "section");
+  const questions = items.filter((q) => q.kind !== "section");
+
   assert.equal(sections.length, 8);
+  assert.equal(questions.length, 57);
+
+  // Starting preamble & repeated header/noise ignored completely
   assert.ok(
-    items.length < 100,
-    `Expected compact item count under 100, got ${items.length}`,
-  );
-  assert.ok(
-    nonSections.some((q) => q.id === "q_consent" && q.kind === "boolean"),
-  );
-  assert.ok(
-    !nonSections.some((q) => /^_+$/.test(q.label)),
-    "Underscore blank lines should not create empty questions",
-  );
-  assert.equal(
-    nonSections.find((q) => q.label.startsWith("Current age"))?.kind,
-    "integer",
-  );
-  assert.equal(
-    nonSections.find((q) => q.label === "Indore-311 App")?.choices.length,
-    5,
-  );
-  assert.equal(
-    nonSections.find((q) => q.label.startsWith("Do you own a smartphone"))?.kind,
-    "boolean",
-  );
-  assert.equal(
-    nonSections.find((q) => q.label.startsWith("Do you have these difficulties"))?.kind,
-    "multiple",
-  );
-  assert.equal(
-    nonSections.find((q) => q.label.startsWith("Have you faced difficulty"))?.choices.length,
-    12,
-  );
-  assert.equal(
-    nonSections.find((q) => q.label.startsWith("I feel independent"))?.choices.length,
-    5,
+    !questions.some((q) =>
+      /Funding Body|Principal Investigator|Respondent Name|What is this study about|INFORMED CONSENT|Consent Declaration|Stakeholder|Sum of|Total [Ss]core|Slightly aware|Smart city service|nor difficult|Frequently/.test(
+        q.label,
+      ),
+    ),
+    "Preamble, consent declaration, headers, and matrix noise must be excluded",
   );
   assert.ok(
-    !nonSections.some((q) => /Sum of|Total [Ss]core|Slightly aware|Parameters/.test(q.label)),
+    !questions.some((q) => q.id === "q_consent"),
+    "Should ignore starting consent form rather than inventing q_consent",
   );
 
-  const splitDrafts = parseQuestionnaires(icssrDoc, true);
-  assert.equal(splitDrafts.length, 9);
-  assert.match(splitDrafts[0].title, /Informed Consent/);
-  assert.ok(
-    splitDrafts[0].questions.some((q) => q.id === "q_consent"),
+  // Verify tricky multi-line / columnar PDF table questions
+  assert.equal(questions[0].kind, "integer");
+  assert.equal(
+    questions[3].label,
+    "Highest Level of formal education completed",
   );
+  assert.equal(questions[3].choices.length, 6);
+  assert.equal(
+    questions[4].choices[2].label,
+    "With Adult Children or Grandchildren or a family member",
+  );
+  assert.equal(questions[9].kind, "multiple"); // Q10 difficulties
+  assert.equal(questions[13].kind, "boolean"); // Q14 smartphone Yes/No
+  assert.equal(questions[16].choices.length, 8); // Q17 cross-page options a..h
+  assert.equal(questions[18].kind, "single"); // Q19 options a..e
+  assert.equal(questions[18].choices.length, 5);
+  assert.equal(questions[19].label, "Indore-311 App");
+  assert.equal(questions[19].choices.length, 5);
+  assert.match(questions[20].label, /Intelligent Transportation System \(ITS\)/);
+  assert.match(questions[20].label, /\(6\) Video Management System/);
+  assert.equal(questions[20].choices.length, 5);
+  assert.equal(questions[33].choices.length, 5); // Q34 split across page 9->10
+  assert.match(
+    questions[33].choices[2].label,
+    /Yes, but someone else did it for me or helped me\./,
+  );
+  assert.equal(questions[34].choices.length, 5); // Q35 f..j
+  assert.equal(questions[35].choices.length, 5); // Q36 k..o
+  assert.equal(questions[37].kind, "multiple"); // Q38 multiple can be ticked
+  assert.equal(questions[37].choices.length, 7);
+  assert.match(questions[46].label, /makes me feel stressed\./); // Q47 cross-page split
+  assert.equal(questions[46].choices.length, 5);
+  assert.equal(questions[53].choices.length, 3); // Q54
+  assert.equal(questions[54].choices.length, 4); // Q55 a, d, e, f
+  assert.equal(questions[56].choices.length, 5); // Q57
+
+  const splitDrafts = parseQuestionnaires(icssrPdfDoc, true);
+  assert.equal(splitDrafts.length, 8);
 });

@@ -227,8 +227,34 @@ pub fn parse_text(text: &str) -> ImportResult {
         ],
     };
 
+    let raw_lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let structured_pos = raw_lines.iter().position(|l| {
+        let clean = l.trim_start_matches('#').trim();
+        clean.eq_ignore_ascii_case("STRUCTURED QUESTIONNAIRE")
+    });
+    let start_idx = if let Some(pos) = structured_pos {
+        pos + 1
+    } else if let Some(sec_pos) = raw_lines.iter().position(|l| is_section_heading(l)) {
+        let preamble = raw_lines[..sec_pos].join(" ");
+        if preamble.contains("Study Title")
+            || preamble.contains("INFORMED CONSENT")
+            || preamble.contains("Consent Declaration")
+            || preamble.contains("What is this study about")
+        {
+            sec_pos
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
     let mut expanded_lines = Vec::new();
-    for raw in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    for raw in &raw_lines[start_idx..] {
         expanded_lines.extend(split_inline_segments(raw));
     }
 

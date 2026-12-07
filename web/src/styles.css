@@ -7294,6 +7294,17 @@ main {padding-top:24px;}
 
 .view-stage {
   animation: viewEnter 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  min-width: 0;
+  max-width: 100%;
+}
+.field-block {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.field-block > label,
+.import-text-head > label {
+  margin-bottom: 0;
 }
 .modal-overlay {
   animation: modalFade 180ms ease-out;

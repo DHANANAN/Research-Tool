@@ -232,26 +232,113 @@ const MATRIX_AWARENESS_SCALE = [
   "Very aware",
   "Extremely aware",
 ];
-const MATRIX_NOISE_RE =
-  /^(?:Parameters|Smart city service name|Awareness(?:\s+Usage)?(?:\s+Familiarity.*)?(?:\s+Ease of Use)?|Usage|Familiarity with operating the service|Ease of Use|Sum of (?:all )?score|Total\s*score|Statement\s+Strongly\s+Disagree.*|\(CIRCLE YOUR SELECTED OPTION\)|(?:Not at all|Slightly|Moderately|Very|Extremely)\s+(?:aware|familiar).*|(?:Never|Rarely|Occasionally|Frequently|Very Frequently)(?:\s+(?:Not at all|Slightly|Moderately|Very|Extremely)\s+familiar.*)?|(?:Very difficult|Difficult|Neither easy nor difficult|Easy|Very easy)\b.*)$/i;
+
+// Global table/score noise (never a question in any scale)
+const GLOBAL_NOISE_RE =
+  /^(?:Parameters|Smart city service name|Awareness(?:\s+Usage)?(?:\s+Familiarity.*)?(?:\s+Ease of Use)?|Sum of (?:all )?score|Total\s*score|Statement\s+Strongly\s+Disagree.*|\(CIRCLE YOUR SELECTED OPTION\)|(?:Not at all|Slightly|Moderately|Very|Extremely)\s+(?:aware|familiar)(?:\s+(?:Never|Rarely|Occasionally|Frequently|Very Frequently|Not at all|Slightly|Moderately|Very|Extremely|Very difficult|Difficult|Neither easy nor difficult|Neither easy nor|Easy|Very easy).*)?|(?:Never|Rarely|Occasionally|Frequently|Very Frequently)(?:\s+(?:Not at all|Slightly|Moderately|Very|Extremely|Very difficult|Difficult|Neither easy nor|Easy|Very easy).*)?|(?:Very difficult|Neither easy nor difficult|Neither easy nor|Very easy)(?:\s+.*)?)$/i;
+
+// Single/wrapped cell fragments inside Smart City matrix tables
+const MATRIX_CELL_FRAGMENT_RE =
+  /^(?:Parameters|Smart city service(?:\s+name)?|name|Awareness|Usage|Familiarity(?:\s+with)?(?:\s+operating the)?(?:\s+service)?|with|operating the|service|Ease of Use|(?:Not at all|Slightly|Moderately|Very|Extremely)(?:\s+(?:aware|familiar))?|aware|familiar|Never|Rarely|Occasionally|Frequently|Very Frequently|Very difficult|Difficult|Neither easy(?:\s+nor(?:\s+difficult)?)?|nor difficult|difficult|Easy|Very easy)$/i;
 
 const MATRIX_TRAILING_SCALE_RE =
-  /\s+(?:Not at all aware|Slightly aware|Moderately aware|Very aware|Extremely aware|Never|Rarely|Occasionally|Frequently|Very Frequently|Not at all familiar|Slightly familiar|Moderately familiar|Very familiar|Extremely familiar|Very difficult|Difficult|Neither easy nor difficult|Easy|Very easy)\b.*$/i;
+  /\s+(?:Not at all aware|Slightly aware|Moderately aware|Very aware|Extremely aware|Not at all\b|Never|Rarely|Occasionally|Frequently|Very Frequently|Not at all familiar|Slightly familiar|Moderately familiar|Very familiar|Extremely familiar|Very difficult|Difficult|Neither easy nor difficult|Neither easy nor|Easy|Very easy)\b.*$/i;
 
 function extractDocumentTitle(rawLines) {
   const studyLine = rawLines.find((l) => /^Study Title\s*:/i.test(l));
   if (studyLine) {
     return studyLine.replace(/^Study Title\s*:/i, "").trim().slice(0, 120);
   }
-  const first = (rawLines[0] || "Imported questionnaire")
+  const first = rawLines.find(
+    (l) => !/^(?:Stakeholder|Page \d+|Funding Body)\b/i.test(l),
+  );
+  const cleaned = (first || "Imported questionnaire")
     .replace(/^#+\s*/, "")
     .replace(/\*\*/g, "")
     .trim();
-  return (first || "Imported questionnaire").slice(0, 120);
+  return (cleaned || "Imported questionnaire").slice(0, 120);
+}
+
+// Strip repeated running PDF page headers/footers (e.g. "Stakeholder: Oldest Old Person" on 13 pages)
+function stripRepeatedHeaders(rawLines) {
+  const counts = new Map();
+  for (const line of rawLines) {
+    const key = line.replace(/\s+/g, " ").trim().toLowerCase();
+    if (!key || key.length > 100) continue;
+    if (/^\d+[.)]\s/.test(key) || /^\(?[a-z][.)]\s/i.test(key)) continue;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return rawLines.filter((line) => {
+    const key = line.replace(/\s+/g, " ").trim().toLowerCase();
+    if (!key) return false;
+    const count = counts.get(key) || 0;
+    if (
+      count >= 3 &&
+      !isSectionHeading(line) &&
+      !isLikertHeader(line) &&
+      !isMatrixHeader(line)
+    ) {
+      return false;
+    }
+    if (/^(?:Stakeholder|Page\s+\d+\s*(?:of\s*\d+)?)\s*:/i.test(line)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+// Ignore cover pages, metadata tables, FAQ bullets, and consent preamble before the questionnaire starts.
+function findQuestionnaireStart(rawLines) {
+  const structuredIdx = rawLines.findIndex((l) =>
+    /^(?:STRUCTURED QUESTIONNAIRE|PART\s+[IVX\d]+\s*[:.-]?\s*QUESTIONNAIRE)\s*$/i.test(
+      l.replace(/^#+\s*/, "").trim(),
+    ),
+  );
+  const firstSectionIdx = rawLines.findIndex((l) =>
+    /^(?:Section|Part|Module)\s+(?:[IVXLCDM]+|\d+)\s*[:.-]/i.test(
+      l.replace(/^#+\s*/, "").trim(),
+    ),
+  );
+
+  // Determine brief study summary from "What is this study about?" for metadata description only
+  const aboutLimit =
+    structuredIdx > 0
+      ? structuredIdx
+      : firstSectionIdx > 0
+        ? firstSectionIdx
+        : Math.min(rawLines.length, 30);
+  const aboutIdx = rawLines
+    .slice(0, aboutLimit)
+    .findIndex((l) => /^What is this study about\??$/i.test(l));
+  const summary =
+    aboutIdx >= 0
+      ? rawLines
+          .slice(aboutIdx + 1, Math.min(aboutIdx + 3, aboutLimit))
+          .map((l) => l.replace(/^[\-•]\s*/, "").trim())
+          .join(" ")
+          .slice(0, 320)
+      : "";
+
+  if (structuredIdx >= 0) {
+    return { startIdx: structuredIdx + 1, summary };
+  }
+
+  // If cover/consent metadata precedes Section I / Section 1, jump straight to Section I
+  if (firstSectionIdx > 0) {
+    const preamble = rawLines.slice(0, firstSectionIdx).join(" ");
+    const hasCoverOrConsent =
+      /Study Title|Funding Body|Principal Investigator|INFORMED CONSENT|Consent Declaration|What is this study about|Respondent Name/i.test(
+        preamble,
+      );
+    if (hasCoverOrConsent) {
+      return { startIdx: firstSectionIdx, summary };
+    }
+  }
+
+  return { startIdx: rawLines.length > 1 ? 1 : 0, summary };
 }
 
 function splitInlineChoices(line) {
-  // Handle checkbox markers: "[ ] A  [ ] B" or "☐ A  ☐ B"
   for (const marker of ["[ ]", "[x]", "[X]", "☐", "□", "○", "◯", "●"]) {
     const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(`(?:^|\\s)${escaped}\\s*`, "g");
@@ -271,15 +358,12 @@ function splitInlineChoices(line) {
     }
   }
 
-  // Handle single or multiple lettered options separated by tab/spaces:
-  // e.g. "2. Gender- \t a. Female" or "14. Do you own...? \t a. Yes b. No"
   const letterRegex =
     /(?:^|\t+|\s{2,}|\s(?=\([a-zA-Z]\)\s|[a-zA-Z][.)]\s))(\(?[a-zA-Z][.)])\s+/g;
   const matches = [...line.matchAll(letterRegex)];
   if (matches.length >= 1) {
     const firstIdx = matches[0].index;
     const head = line.slice(0, firstIdx).trim();
-    // Only split if there are >=2 inline options OR a question precedes the first option
     const looksLikeQuestionHead =
       /^(?:Question\s+|Q\.?\s*)?\d+[.):-]\s+/i.test(head) ||
       head.endsWith("?") ||
@@ -301,33 +385,6 @@ function splitInlineChoices(line) {
   }
 
   return [line];
-}
-
-function expandLine(rawLine) {
-  const trimmed = rawLine.trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
-    const cells = trimmed
-      .slice(1, -1)
-      .split("|")
-      .map((c) => c.trim())
-      .filter((c) => c && !/^[:\- ]+$/.test(c));
-    if (!cells.length) return [];
-    const out = [];
-    for (let i = 0; i < cells.length; i++) {
-      const cell = cells[i];
-      const numOnly = /^(?:Q\.?|Question)?\s*\d{1,3}[.):]?$/i.test(cell);
-      if (numOnly && i + 1 < cells.length) {
-        const prefix = /[.):]$/.test(cell) ? cell : `${cell}.`;
-        out.push(...splitInlineChoices(`${prefix} ${cells[i + 1]}`));
-        i++;
-      } else {
-        out.push(...splitInlineChoices(cell));
-      }
-    }
-    return out;
-  }
-  return splitInlineChoices(trimmed);
 }
 
 function parseNumberedQuestion(line) {
@@ -379,6 +436,7 @@ function isLikertHeader(line) {
 
 function isMatrixHeader(line) {
   return (
+    !isSectionHeading(line) &&
     /(?:Awareness|Smart city service name)/i.test(line) &&
     /(?:Usage|Ease of Use|Familiarity)/i.test(line)
   );
@@ -410,7 +468,7 @@ function inferQuestionFields(rawLabel, qualitative) {
     label = label.slice(0, binary.index).trim();
   } else if (
     options &&
-    !/\b(?:Rs|USD|INR|DD\/MM|MM\/DD|Yes\/No|s\/he)\b/i.test(options[1]) &&
+    !/\b(?:Rs|USD|INR|DD\/MM|MM\/DD|Yes\/No|s\/he|wifi|wi-fi)\b/i.test(options[1]) &&
     options[1].split("/").every((s) => s.trim().length <= 40) &&
     !/multiple can be/i.test(options[1])
   ) {
@@ -457,29 +515,6 @@ function inferQuestionFields(rawLabel, qualitative) {
   return { label: label.replace(/:\s*$/, "").trim(), kind, choices, ...extra };
 }
 
-function detectConsentPreamble(lines) {
-  const qMarker = lines.findIndex((l) =>
-    /^(?:STRUCTURED QUESTIONNAIRE|QUESTIONNAIRE|Section\s+(?:[IVXLCDM]+|\d+)\s*:)/i.test(
-      l.replace(/^#+\s*/, ""),
-    ),
-  );
-  if (qMarker <= 0) return { bodyStart: 0, consentFound: false, summary: "" };
-  const preamble = lines.slice(0, qMarker).join(" ");
-  const consentFound = /INFORMED CONSENT|Consent Declaration/i.test(preamble);
-  const aboutIdx = lines
-    .slice(0, qMarker)
-    .findIndex((l) => /^What is this study about\??/i.test(l));
-  const summary =
-    aboutIdx >= 0
-      ? lines
-          .slice(aboutIdx + 1, Math.min(aboutIdx + 4, qMarker))
-          .map((l) => l.replace(/^[\-•]\s*/, "").trim())
-          .join(" ")
-          .slice(0, 400)
-      : "";
-  return { bodyStart: qMarker, consentFound, summary };
-}
-
 function finalizeInstrument(group) {
   for (const q of group.questions) {
     if (["single", "multiple"].includes(q.kind) && q.choices.length === 2) {
@@ -493,7 +528,6 @@ function finalizeInstrument(group) {
   }
 }
 
-// Split oversized instruments (> 200 items) into clean <= 200-item parts instead of failing.
 function chunkOversizedGroup(group) {
   if (group.questions.length <= MAX_IMPORT_QUESTIONS) return [group];
   const parts = [];
@@ -521,26 +555,54 @@ export function parseQuestionnaires(text, split = true) {
     );
   }
 
-  const rawLines = String(text || "")
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const rawLines = stripRepeatedHeaders(
+    String(text || "")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean),
+  );
 
   if (!rawLines.length) {
     throw new Error("No question candidates found. Review the extracted text.");
   }
 
   const title = extractDocumentTitle(rawLines);
-  const { bodyStart, consentFound, summary } = detectConsentPreamble(rawLines);
-  const effectiveStart =
-    bodyStart > 0 ? bodyStart : rawLines.length > 1 ? 1 : 0;
+  const { startIdx, summary } = findQuestionnaireStart(rawLines);
 
-  const lines = rawLines.slice(effectiveStart).flatMap(expandLine);
+  // Split Markdown pipe-table rows cleanly while keeping tab-delimited PDF rows intact for columnar alignment
+  const sourceLines = rawLines.slice(startIdx).flatMap((raw) => {
+    if (raw.startsWith("|") && raw.endsWith("|")) {
+      const cells = raw
+        .slice(1, -1)
+        .split("|")
+        .map((c) => c.trim())
+        .filter((c) => c && !/^[:\- ]+$/.test(c));
+      if (!cells.length) return [];
+      const out = [];
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        if (
+          /^(?:Q\.?|Question)?\s*\d{1,3}[.):]?$/i.test(cell) &&
+          i + 1 < cells.length
+        ) {
+          const prefix = /[.):]$/.test(cell) ? cell : `${cell}.`;
+          out.push(`${prefix}\t${cells[i + 1]}`);
+          i++;
+        } else {
+          out.push(cell);
+        }
+      }
+      return out;
+    }
+    return [raw];
+  });
+
   const groups = [];
   let counter = 0;
   let qualitative = false;
   let activeScale = null; // null | "likert" | "matrix_awareness"
+  let explicitChoicesStarted = false;
   let group = {
     title,
     description:
@@ -549,17 +611,6 @@ export function parseQuestionnaires(text, split = true) {
     questions: [],
   };
 
-  if (consentFound) {
-    group.questions.push({
-      id: "q_consent",
-      label:
-        "Have you read or heard the study information and voluntarily consented to participate as an eligible respondent?",
-      kind: "boolean",
-      required: true,
-      choices: [],
-    });
-  }
-
   const pushGroup = () => {
     finalizeInstrument(group);
     if (group.questions.some((q) => q.kind !== "section")) {
@@ -567,26 +618,185 @@ export function parseQuestionnaires(text, split = true) {
     }
   };
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line || /^[_.\-…\s]+$/.test(line)) continue;
-    if (/^Data Analysis\s*(?:&|and)\s*Coding Guide/i.test(line)) break;
-    if (/^(?:Research Objective|Instructions|STRUCTURED QUESTIONNAIRE)\s*:?$/i.test(line)) {
+  const addNumbered = (bodyText) => {
+    let cleanedNumQ = bodyText;
+    if (activeScale === "matrix_awareness") {
+      cleanedNumQ = cleanedNumQ.replace(MATRIX_TRAILING_SCALE_RE, "").trim();
+    }
+    const inferred = inferQuestionFields(cleanedNumQ, qualitative);
+    if (!inferred.label) return null;
+    if (activeScale === "likert" && inferred.choices.length === 0) {
+      inferred.kind = "single";
+      inferred.choices = LIKERT_STANDARD.map((lbl, idx) => ({
+        code: `option_${idx + 1}`,
+        label: lbl,
+      }));
+    } else if (
+      activeScale === "matrix_awareness" &&
+      inferred.choices.length === 0
+    ) {
+      inferred.kind = "single";
+      inferred.choices = MATRIX_AWARENESS_SCALE.map((lbl, idx) => ({
+        code: `option_${idx + 1}`,
+        label: lbl,
+      }));
+    }
+    const q = {
+      id: `q_import_${++counter}`,
+      ...inferred,
+      required: false,
+    };
+    group.questions.push(q);
+    explicitChoicesStarted = false;
+    return q;
+  };
+
+  const addOptionToLast = (opt, rawLine) => {
+    const last = group.questions.at(-1);
+    if (!last || last.kind === "section" || last.choices.length >= 100) return;
+    if (activeScale === "matrix_awareness" && /^\(\d+\)/.test(rawLine)) {
+      last.label = cleanLabel(`${last.label} ${rawLine}`);
+      return;
+    }
+    last.choices.push({
+      code: `option_${last.choices.length + 1}`,
+      label: cleanLabel(opt.text) || opt.text,
+    });
+    delete last.min;
+    delete last.max;
+    const lower = last.label.toLowerCase();
+    last.kind =
+      opt.isCheckbox ||
+      /multiple can be|select all|check all|tick all|multiple answers|all that apply/i.test(
+        lower,
+      )
+        ? "multiple"
+        : "single";
+    explicitChoicesStarted = true;
+  };
+
+  const appendToActiveQuestion = (textChunk, forceQuestionLabel = false) => {
+    const cleaned = cleanLabel(
+      activeScale === "matrix_awareness"
+        ? textChunk.replace(MATRIX_TRAILING_SCALE_RE, "")
+        : textChunk,
+    );
+    if (!cleaned) return;
+    if (
+      activeScale === "matrix_awareness" &&
+      MATRIX_CELL_FRAGMENT_RE.test(cleaned)
+    ) {
+      return;
+    }
+    const prev = group.questions.at(-1);
+    if (!prev || prev.kind === "section") return;
+
+    // Tabular left/middle column cells preceding an option column ALWAYS belong to the question wording.
+    // Single-column wrapped lines after explicit choices started belong to the previous choice wording.
+    if (
+      !forceQuestionLabel &&
+      !activeScale &&
+      explicitChoicesStarted &&
+      prev.choices.length > 0
+    ) {
+      const lastChoice = prev.choices.at(-1);
+      lastChoice.label = cleanLabel(`${lastChoice.label} ${cleaned}`);
+      return;
+    }
+    if (prev.label.length < 700) {
+      prev.label = cleanLabel(`${prev.label} ${cleaned}`);
+    }
+  };
+
+  let seenNumberedInSection = false;
+  const processSingleSegment = (seg, isQuestionColumn = false) => {
+    const line = seg.trim();
+    if (!line || /^[_.\-…\s]+$/.test(line)) return;
+    if (GLOBAL_NOISE_RE.test(line)) return;
+    if (
+      activeScale === "matrix_awareness" &&
+      MATRIX_CELL_FRAGMENT_RE.test(line)
+    ) {
+      return;
+    }
+    if (/^\d{1,2}$/.test(line) && activeScale === "likert") return;
+
+    const numQ = parseNumberedQuestion(line);
+    if (numQ) {
+      seenNumberedInSection = true;
+      addNumbered(numQ);
+      return;
+    }
+
+    const opt = parseOptionLine(line);
+    if (opt && !isQuestionColumn) {
+      addOptionToLast(opt, line);
+      return;
+    }
+
+    const prev = group.questions.at(-1);
+    const activeQuestionNeedsContinuation =
+      prev &&
+      prev.kind !== "section" &&
+      !/[?]$/.test(prev.label) &&
+      (isQuestionColumn ||
+        (seenNumberedInSection &&
+          !/^(?:Does|Do|Did|Is|Are|Was|Were|Have|Has|Had|Can|Could|Would|Will|Which|What|Who|Where|When|Why|How|On|If|Please)\b/.test(
+            line,
+          )));
+
+    const looksLikeColonOptions =
+      !activeQuestionNeedsContinuation &&
+      (/^[^:]{2,80}:\s*[^/\n]+\/[^/\n]+/.test(line) ||
+        /\[\s*Yes\s*\/\s*No\s*\]\s*$/i.test(line));
+    const looksLikeStandaloneQuestion =
+      !activeQuestionNeedsContinuation && line.endsWith("?");
+    const looksLikeFieldPrompt =
+      !activeQuestionNeedsContinuation &&
+      /[_]{3,}\s*$/.test(line) &&
+      !/^Other:/i.test(line) &&
+      line.length <= 120;
+
+    if (
+      looksLikeColonOptions ||
+      looksLikeStandaloneQuestion ||
+      looksLikeFieldPrompt
+    ) {
+      const inferred = inferQuestionFields(line, qualitative);
+      if (inferred.label) {
+        group.questions.push({
+          id: `q_import_${++counter}`,
+          ...inferred,
+          required: false,
+        });
+        explicitChoicesStarted = false;
+      }
+      return;
+    }
+
+    appendToActiveQuestion(line, isQuestionColumn);
+  };
+
+  for (let i = 0; i < sourceLines.length; i++) {
+    const rawLine = sourceLines[i].trim();
+    if (!rawLine || /^[_.\-…\s]+$/.test(rawLine)) continue;
+    if (/^Data Analysis\s*(?:&|and)\s*Coding Guide/i.test(rawLine)) break;
+    if (
+      /^(?:Research Objective|Instructions|STRUCTURED QUESTIONNAIRE)\s*:?$/i.test(
+        rawLine,
+      )
+    ) {
       continue;
     }
 
-    if (isSectionHeading(line)) {
-      const heading = line.replace(/^#+\s*/, "").trim();
+    const rowText = rawLine.replace(/\t+/g, " ").replace(/\s{2,}/g, " ").trim();
+
+    if (isSectionHeading(rowText)) {
+      const heading = rowText.replace(/^#+\s*/, "").trim();
       activeScale = null;
+      explicitChoicesStarted = false;
+      seenNumberedInSection = false;
       if (split && !/^===+$/.test(heading)) {
-        if (
-          groups.length === 0 &&
-          consentFound &&
-          group.questions.length === 1 &&
-          group.questions[0].id === "q_consent"
-        ) {
-          group.title = `${title} — Informed Consent`;
-        }
         pushGroup();
         group = {
           title: `${title} — ${heading}`,
@@ -609,119 +819,97 @@ export function parseQuestionnaires(text, split = true) {
       continue;
     }
 
-    if (isLikertHeader(line)) {
+    if (isLikertHeader(rowText)) {
       activeScale = "likert";
       continue;
     }
-    if (isMatrixHeader(line)) {
+    if (isMatrixHeader(rowText)) {
       activeScale = "matrix_awareness";
       continue;
     }
-    if (MATRIX_NOISE_RE.test(line)) {
+    if (GLOBAL_NOISE_RE.test(rowText)) {
       continue;
     }
 
-    // Numbered question (1., Q1., etc.)
-    const numQ = parseNumberedQuestion(line);
-    if (numQ) {
-      let cleanedNumQ = numQ;
-      if (activeScale === "matrix_awareness") {
-        cleanedNumQ = cleanedNumQ.replace(MATRIX_TRAILING_SCALE_RE, "").trim();
-      }
-      const inferred = inferQuestionFields(cleanedNumQ, qualitative);
-      if (!inferred.label) continue;
-      if (activeScale === "likert" && inferred.choices.length === 0) {
-        inferred.kind = "single";
-        inferred.choices = LIKERT_STANDARD.map((lbl, idx) => ({
-          code: `option_${idx + 1}`,
-          label: lbl,
-        }));
-      } else if (
-        activeScale === "matrix_awareness" &&
-        inferred.choices.length === 0
-      ) {
-        inferred.kind = "single";
-        inferred.choices = MATRIX_AWARENESS_SCALE.map((lbl, idx) => ({
-          code: `option_${idx + 1}`,
-          label: lbl,
-        }));
-      }
-      group.questions.push({
-        id: `q_import_${++counter}`,
-        ...inferred,
-        required: false,
-      });
-      continue;
-    }
+    // Handle tab-delimited columnar table rows (PDF / Word copy-paste)
+    if (rawLine.includes("\t")) {
+      const rawCells = rawLine
+        .split(/\t+/)
+        .map((c) => c.trim())
+        .filter((c) => c && !/^[_.\-…\s]+$/.test(c));
+      if (!rawCells.length) continue;
 
-    // Choice option (a., b., f., [ ], ☐, etc.)
-    const opt = parseOptionLine(line);
-    if (opt) {
-      const last = group.questions.at(-1);
-      if (last && last.kind !== "section" && last.choices.length < 100) {
-        // Inside a matrix service description (e.g. "21. ITS Consisting of: (1) ATCS (2) ..."),
-        // parenthesized numbers "(1)" are sub-components, not answer choices when activeScale is matrix.
-        if (activeScale === "matrix_awareness" && /^\(\d+\)/.test(line)) {
-          last.label = `${last.label} ${opt.text}`.trim();
-          continue;
+      const isMatrixCell = (c) =>
+        GLOBAL_NOISE_RE.test(c) ||
+        (activeScale === "matrix_awareness" && MATRIX_CELL_FRAGMENT_RE.test(c));
+
+      const bareNumMatch = rawCells[0].match(
+        /^(?:Question\s+|Q\.?\s*)?(\d{1,3})[.):]?$/i,
+      );
+      if (bareNumMatch && rawCells.length >= 2) {
+        const qParts = [];
+        let k = 1;
+        while (k < rawCells.length) {
+          const cell = rawCells[k];
+          if (parseOptionLine(cell) || isMatrixCell(cell)) break;
+          const pieces = splitInlineChoices(cell);
+          if (pieces.length > 1) {
+            qParts.push(pieces[0]);
+            seenNumberedInSection = true;
+            addNumbered(qParts.join(" "));
+            for (const p of pieces.slice(1)) processSingleSegment(p);
+            qParts.length = 0;
+            k++;
+            break;
+          }
+          qParts.push(cell);
+          k++;
         }
-        last.choices.push({
-          code: `option_${last.choices.length + 1}`,
-          label: cleanLabel(opt.text) || opt.text,
-        });
-        const lower = last.label.toLowerCase();
-        last.kind =
-          opt.isCheckbox ||
-          /multiple can be|select all|check all|tick all|multiple answers|all that apply/i.test(
-            lower,
-          )
-            ? "multiple"
-            : "single";
+        if (qParts.length) {
+          seenNumberedInSection = true;
+          addNumbered(qParts.join(" "));
+        }
+        for (let m = k; m < rawCells.length; m++) {
+          for (const seg of splitInlineChoices(rawCells[m])) {
+            processSingleSegment(seg);
+          }
+        }
+        continue;
+      }
+
+      const firstPieces = splitInlineChoices(rawCells[0]);
+      const firstIsNum = parseNumberedQuestion(firstPieces[0]);
+      if (firstIsNum) {
+        for (const seg of firstPieces) processSingleSegment(seg);
+        for (let m = 1; m < rawCells.length; m++) {
+          const cell = rawCells[m];
+          if (isMatrixCell(cell)) continue;
+          for (const seg of splitInlineChoices(cell)) {
+            processSingleSegment(seg);
+          }
+        }
+        continue;
+      }
+
+      // Unnumbered columnar row: e.g. ["education completed", "b. Under graduation"]
+      // or ["System (ITS)", "Slightly aware", "Rarely", "Difficult"]
+      const hasLaterOptionOrScale =
+        rawCells.length >= 2 &&
+        rawCells.slice(1).some((c) => Boolean(parseOptionLine(c)) || isMatrixCell(c));
+      for (let m = 0; m < rawCells.length; m++) {
+        const cell = rawCells[m];
+        if (isMatrixCell(cell)) continue;
+        const inLeftQuestionCol =
+          m === 0 && hasLaterOptionOrScale && !parseOptionLine(cell);
+        for (const seg of splitInlineChoices(cell)) {
+          processSingleSegment(seg, inLeftQuestionCol);
+        }
       }
       continue;
     }
 
-    // Unnumbered standalone question or colon/slash prompt (e.g. "Do you use the service? [ Yes / No ]" or "Preferred mode: Online / In person")
-    const looksLikeColonOptions =
-      /^[^:]{2,80}:\s*[^/\n]+\/[^/\n]+/.test(line) ||
-      /\[\s*Yes\s*\/\s*No\s*\]\s*$/i.test(line);
-    const looksLikeStandaloneQuestion =
-      line.endsWith("?") &&
-      !/^(?:What is this study about|What will you be asked to do|Will your answers be kept private|Is participation voluntary)\??$/i.test(
-        line,
-      );
-    const looksLikeFieldPrompt =
-      /[_]{3,}\s*$/.test(line) &&
-      !/^Other:/i.test(line) &&
-      line.length <= 120;
-
-    if (looksLikeColonOptions || looksLikeStandaloneQuestion || looksLikeFieldPrompt) {
-      const inferred = inferQuestionFields(line, qualitative);
-      if (inferred.label) {
-        group.questions.push({
-          id: `q_import_${++counter}`,
-          ...inferred,
-          required: false,
-        });
-      }
-      continue;
-    }
-
-    // Continuation line for an active question (e.g. Q21 multi-line service description or wrapped question text)
-    const prev = group.questions.at(-1);
-    if (
-      prev &&
-      prev.kind !== "section" &&
-      prev.label.length < 600 &&
-      (activeScale === "matrix_awareness" ||
-        (prev.choices.length === 0 && !/[?:]$/.test(prev.label) && line.length <= 160))
-    ) {
-      const cleanedCont = cleanLabel(
-        line.replace(MATRIX_TRAILING_SCALE_RE, ""),
-      );
-      if (cleanedCont) {
-        prev.label = `${prev.label} ${cleanedCont}`.trim();
-      }
+    for (const seg of splitInlineChoices(rawLine)) {
+      processSingleSegment(seg);
     }
   }
   pushGroup();
@@ -755,7 +943,7 @@ export function parseQuestionnaires(text, split = true) {
             "This section exceeded 200 items and was automatically split into parts so every item is preserved.",
           ]
         : []),
-      "All answers start optional (except consent gate when detected). Review inferred types, options, consent and branching before publishing.",
+      "All answers start optional. Review inferred types, options, consent and branching before publishing.",
     ],
   }));
 }

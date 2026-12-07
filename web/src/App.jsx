@@ -1,5 +1,5 @@
 import { firebaseEnabled, shareQuestionnaire, publicQuestionnaire, submitPublicQuestionnaire } from "./firebase.js";
-import {WorkspacePreferences, ProfilePicture, ExtraAnswer} from './WorkspaceExtras.jsx';
+import { WorkspacePreferences, ProfilePicture, ExtraAnswer } from './WorkspaceExtras.jsx';
 import {
   readDocument,
   documentSections,
@@ -108,13 +108,13 @@ const EMPTY_QUESTION = () => ({
 const fmtDate = (value) =>
   value
     ? new Date(value).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })
+      dateStyle: "medium",
+      timeStyle: "short",
+    })
     : "—";
 const badgeClass = (status) =>
   ({ draft: "badge amber", published: "badge green", closed: "badge neutral" })[
-    status
+  status
   ] || "badge neutral";
 const visible = (question, answers) =>
   !question.show_if ||
@@ -198,7 +198,7 @@ function PublicSurvey({ id }) {
   const responseId = useRef(crypto.randomUUID());
   const identity = useRef('');
   useEffect(() => { publicQuestionnaire(id).then(setForm).catch(() => setError('This questionnaire is unavailable or closed.')); }, [id]);
-  return <main className="public-survey"><Brand />{done ? <Empty title="Thank you for participating" description="Your response has been received." /> : form ? <section className="panel" style={{padding:24}}><h1>{form.title}</h1><p>{form.description}</p><Notice>Participation is voluntary. Submit only information you agree to share with the research team.</Notice><ParticipantGate onIdentity={value=>{identity.current=value;}}><form onSubmit={async event => { event.preventDefault(); setBusy(true); setError(''); try { await submitPublicQuestionnaire(form, answers, responseId.current, identity.current); setDone(true); } catch(e) { setError(e.message); } finally {setBusy(false);} }}><FormQuestions form={form} answers={answers} setAnswer={(key,value)=>setAnswers(previous=>({...previous,[key]:value}))} />{error && <Notice tone="danger">{error}</Notice>}<Button type="submit" disabled={busy}>{busy ? 'Submitting…' : 'Submit response'}</Button></form></ParticipantGate></section> : <p role="status">{error || 'Opening questionnaire…'}</p>}</main>;
+  return <main className="public-survey"><Brand />{done ? <Empty title="Thank you for participating" description="Your response has been received." /> : form ? <section className="panel" style={{ padding: 24 }}><h1>{form.title}</h1><p>{form.description}</p><Notice>Participation is voluntary. Submit only information you agree to share with the research team.</Notice><ParticipantGate onIdentity={value => { identity.current = value; }}><form onSubmit={async event => { event.preventDefault(); setBusy(true); setError(''); try { await submitPublicQuestionnaire(form, answers, responseId.current, identity.current); setDone(true); } catch (e) { setError(e.message); } finally { setBusy(false); } }}><FormQuestions form={form} answers={answers} setAnswer={(key, value) => setAnswers(previous => ({ ...previous, [key]: value }))} />{error && <Notice tone="danger">{error}</Notice>}<Button type="submit" disabled={busy}>{busy ? 'Submitting…' : 'Submit response'}</Button></form></ParticipantGate></section> : <p role="status">{error || 'Opening questionnaire…'}</p>}</main>;
 }
 function App() {
   const [boot, setBoot] = useState(null),
@@ -241,7 +241,7 @@ function App() {
     (error) =>
       setStorageError(
         error?.message ||
-          "Local storage is unavailable. Do not leave this page until your work is uploaded.",
+        "Local storage is unavailable. Do not leave this page until your work is uploaded.",
       ),
     [],
   );
@@ -380,7 +380,7 @@ function App() {
             ? `${uploaded} ${uploaded === 1 ? "response" : "responses"} saved in the playground.`
             : `${uploaded} ${uploaded === 1 ? "response" : "responses"} received by the server.`,
         );
-        await refresh().catch(() => {});
+        await refresh().catch(() => { });
       }
     } catch (error) {
       failStorage(error);
@@ -612,7 +612,7 @@ function App() {
             </button>
             <button
               className={`connection ${online ? "" : "offline"}`}
-              onClick={(event) => { sync(); if(event.detail === 3) window.dispatchEvent(new Event('research-golden-moment')); }}
+              onClick={(event) => { sync(); if (event.detail === 3) window.dispatchEvent(new Event('research-golden-moment')); }}
               disabled={syncing}
               title="Upload pending responses"
             >
@@ -731,102 +731,102 @@ function App() {
             className="view-stage"
             key={editor ? `editor-${editor.id || "new"}` : screen}
           >
-          {editor ? (
-            <FormEditor
-              form={editor}
-              projectId={projectId}
-              userId={boot.user.id}
-              onDirty={(value) => {
-                editorDirty.current = value;
-              }}
-              onBack={() => setEditor(null)}
-              onSaved={async (saved) => {
-                setEditor(saved);
-                await refresh();
-              }}
-              onPublished={async () => {
-                setEditor(null);
-                await refresh();
-                notify(
-                  "Questionnaire published. Field collection is now available.",
-                );
-              }}
-              notify={notify}
-              online={online}
-            />
-          ) : screen === "overview" ? (
-            <Overview
-              project={project}
-              forms={forms}
-              stats={boot.stats}
-              admin={admin}
-              queue={queue}
-              navigate={navigate}
-              onCreateStudy={openNewStudy}
-              onEdit={setEditor}
-              onInstall={
-                installPrompt
-                  ? async () => {
+            {editor ? (
+              <FormEditor
+                form={editor}
+                projectId={projectId}
+                userId={boot.user.id}
+                onDirty={(value) => {
+                  editorDirty.current = value;
+                }}
+                onBack={() => setEditor(null)}
+                onSaved={async (saved) => {
+                  setEditor(saved);
+                  await refresh();
+                }}
+                onPublished={async () => {
+                  setEditor(null);
+                  await refresh();
+                  notify(
+                    "Questionnaire published. Field collection is now available.",
+                  );
+                }}
+                notify={notify}
+                online={online}
+              />
+            ) : screen === "overview" ? (
+              <Overview
+                project={project}
+                forms={forms}
+                stats={boot.stats}
+                admin={admin}
+                queue={queue}
+                navigate={navigate}
+                onCreateStudy={openNewStudy}
+                onEdit={setEditor}
+                onInstall={
+                  installPrompt
+                    ? async () => {
                       await installPrompt.prompt();
                       setInstallPrompt(null);
                     }
-                  : null
-              }
-            />
-          ) : screen === "forms" ? (
-            <Forms
-              forms={forms}
-              project={project}
-              admin={admin}
-              online={online}
-              onEdit={setEditor}
-              refresh={refresh}
-              notify={notify}
-              onCollect={() => navigate("collect")}
-            />
-          ) : screen === "collect" ? (
-            <Collection
-              forms={forms}
-              project={project}
-              user={boot.user}
-              online={online}
-              queue={queue}
-              syncing={syncing}
-              sync={sync}
-              refreshQueue={() => readQueue(boot.user.id)}
-              notify={notify}
-              failStorage={failStorage}
-            />
-          ) : ["responses", "analytics"].includes(screen) ? (
-            <Responses
-              key={screen}
-              analysis={screen === 'analytics'}
-              project={project}
-              user={boot.user}
-              forms={forms}
-              online={online}
-              onExport={doExport}
-              notify={notify}
-            />
-          ) : screen === "profile" ? (
-            <Profile
-              user={boot.user}
-              org={boot.org}
-              project={project}
-              projects={boot.projects}
-              stats={boot.stats}
-              admin={admin}
-              navigate={navigate}
-            />
-          ) : (
-            <Team
-              project={project}
-              user={boot.user}
-              online={online}
-              notify={notify}
-              refresh={refresh}
-            />
-          )}
+                    : null
+                }
+              />
+            ) : screen === "forms" ? (
+              <Forms
+                forms={forms}
+                project={project}
+                admin={admin}
+                online={online}
+                onEdit={setEditor}
+                refresh={refresh}
+                notify={notify}
+                onCollect={() => navigate("collect")}
+              />
+            ) : screen === "collect" ? (
+              <Collection
+                forms={forms}
+                project={project}
+                user={boot.user}
+                online={online}
+                queue={queue}
+                syncing={syncing}
+                sync={sync}
+                refreshQueue={() => readQueue(boot.user.id)}
+                notify={notify}
+                failStorage={failStorage}
+              />
+            ) : ["responses", "analytics"].includes(screen) ? (
+              <Responses
+                key={screen}
+                analysis={screen === 'analytics'}
+                project={project}
+                user={boot.user}
+                forms={forms}
+                online={online}
+                onExport={doExport}
+                notify={notify}
+              />
+            ) : screen === "profile" ? (
+              <Profile
+                user={boot.user}
+                org={boot.org}
+                project={project}
+                projects={boot.projects}
+                stats={boot.stats}
+                admin={admin}
+                navigate={navigate}
+              />
+            ) : (
+              <Team
+                project={project}
+                user={boot.user}
+                online={online}
+                notify={notify}
+                refresh={refresh}
+              />
+            )}
           </div>
         </main>
         <footer className="page-footer">
@@ -965,23 +965,23 @@ function Auth({ onSuccess, online, message }) {
             ? { login_id: values.login_id, password: values.password }
             : tab === "activate"
               ? {
-                  login_id: values.login_id,
-                  activation_code: values.activation_code,
-                  password: values.password,
-                }
+                login_id: values.login_id,
+                activation_code: values.activation_code,
+                password: values.password,
+              }
               : tab === "register"
                 ? {
-                    org_name: values.org_name,
-                    login_id: values.login_id,
-                    name: values.name,
-                    password: values.password,
-                  }
+                  org_name: values.org_name,
+                  login_id: values.login_id,
+                  name: values.name,
+                  password: values.password,
+                }
                 : {
-                    token: values.token,
-                    login_id: values.login_id,
-                    name: values.name,
-                    password: values.password,
-                  };
+                  token: values.token,
+                  login_id: values.login_id,
+                  name: values.name,
+                  password: values.password,
+                };
         await api(path, { method: "POST", body });
       }
       setValues({
@@ -1156,8 +1156,8 @@ function Auth({ onSuccess, online, message }) {
           </p>
           {firebaseEnabled && !playground && <Notice>Cloud accounts use an email address as the login ID. Surveyors: choose Join organization and enter your invitation code. Invitations last seven days.</Notice>}
           {firebaseEnabled && !playground && tab === "login" && <button type="button" className="text-button" onClick={async () => {
-            try { await api("/api/auth/reset", {method:"POST",body:{login_id:values.login_id}}); setError("Password reset requested. Check your email inbox."); }
-            catch(e) { setError(e.message); }
+            try { await api("/api/auth/reset", { method: "POST", body: { login_id: values.login_id } }); setError("Password reset requested. Check your email inbox."); }
+            catch (e) { setError(e.message); }
           }}>Reset password by email</button>}
           {(error || message?.error) && (
             <div role="alert">
@@ -1237,12 +1237,15 @@ function Auth({ onSuccess, online, message }) {
               />
             </label>
           )}
-          <label>
-            {["join", "activate"].includes(tab)
-              ? "Choose a password"
-              : "Password"}
+          <div className="field-block">
+            <label htmlFor="auth-password-input">
+              {["join", "activate"].includes(tab)
+                ? "Choose a password"
+                : "Password"}
+            </label>
             <div className="password-field">
               <input
+                id="auth-password-input"
                 aria-label={
                   ["join", "activate"].includes(tab)
                     ? "Choose a password"
@@ -1274,7 +1277,7 @@ function Auth({ onSuccess, online, message }) {
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
-          </label>
+          </div>
           {tab !== "login" && (() => {
             const pw = values.password;
             const hasMinLength = pw.length >= 12;
@@ -1799,9 +1802,9 @@ function Forms({
     [importOpen, setImportOpen] = useState(false),
     [shared, setShared] = useState(null);
   const share = async (form) => {
-    if(form.status !== 'published') {notify('Open Edit questionnaire, review it, and select Publish version. Then use Share questionnaire.');return;}
-    if(!firebaseEnabled || isDemoMode()) {notify('Public links require a signed-in Firebase cloud workspace. Playground records stay on this device.');return;}
-    try {setShared({title:form.title,link:await shareQuestionnaire(form)});}catch(error){notify(error.message,true);}
+    if (form.status !== 'published') { notify('Open Edit questionnaire, review it, and select Publish version. Then use Share questionnaire.'); return; }
+    if (!firebaseEnabled || isDemoMode()) { notify('Public links require a signed-in Firebase cloud workspace. Playground records stay on this device.'); return; }
+    try { setShared({ title: form.title, link: await shareQuestionnaire(form) }); } catch (error) { notify(error.message, true); }
   };
   const newForm = () =>
     onEdit({
@@ -1932,7 +1935,7 @@ function Forms({
               <span className="muted">
                 {form.status === "draft" ? "Unpublished" : "Version protected"}
               </span>
-              {admin && <Button small variant="secondary" onClick={()=>share(form)}>Share questionnaire</Button>}
+              {admin && <Button small variant="secondary" onClick={() => share(form)}>Share questionnaire</Button>}
             </div>
           </article>
         ))}
@@ -1965,7 +1968,7 @@ function Forms({
         research instruments. Check the protocol, consent wording, question
         types, and skip rules before publishing.
       </Notice>
-      {shared && <Modal title="Share questionnaire" onClose={()=>setShared(null)}><h3>{shared.title}</h3><p>Anyone with this link can respond without an account. Existing answers remain private. Close the questionnaire to stop collection.</p><label>Public response link<input readOnly value={shared.link} onFocus={event=>event.target.select()}/></label><div className="modal-actions"><Button variant="secondary" onClick={()=>window.open(shared.link,'_blank','noopener,noreferrer')}>Open form</Button><Button onClick={async()=>{try{await navigator.clipboard.writeText(shared.link);notify('Public response link copied.');}catch{notify('Select the response link and copy it manually.');}}}>Copy link</Button></div></Modal>}
+      {shared && <Modal title="Share questionnaire" onClose={() => setShared(null)}><h3>{shared.title}</h3><p>Anyone with this link can respond without an account. Existing answers remain private. Close the questionnaire to stop collection.</p><label>Public response link<input readOnly value={shared.link} onFocus={event => event.target.select()} /></label><div className="modal-actions"><Button variant="secondary" onClick={() => window.open(shared.link, '_blank', 'noopener,noreferrer')}>Open form</Button><Button onClick={async () => { try { await navigator.clipboard.writeText(shared.link); notify('Public response link copied.'); } catch { notify('Select the response link and copy it manually.'); } }}>Copy link</Button></div></Modal>}
       {importOpen && (
         <ImportModal
           project={project}
@@ -2292,7 +2295,7 @@ function FormEditor({
           <FormQuestions
             form={draft}
             answers={{}}
-            setAnswer={() => {}}
+            setAnswer={() => { }}
             preview
           />
           <Notice>
@@ -2409,9 +2412,9 @@ function FormEditor({
                             ? question.choices.length
                               ? question.choices
                               : [
-                                  { code: "option_1", label: "First option" },
-                                  { code: "option_2", label: "Second option" },
-                                ]
+                                { code: "option_1", label: "First option" },
+                                { code: "option_2", label: "Second option" },
+                              ]
                             : [],
                         })
                       }
@@ -2437,8 +2440,8 @@ function FormEditor({
                     <small>Use letters, numbers, and single underscores.</small>
                   </label>
                 </div>
-                {question.kind === 'location' && <label>Study city / location (context only)<input value={question.study_area || ''} disabled={!editable} onChange={event=>editQuestion({study_area:event.target.value,required:false})}/><small>GPS stays optional and does not verify authenticity.</small></label>}
-                <label>Question illustration URL (optional)<input type="url" value={question.image_url || ''} disabled={!editable} placeholder="https://…" onChange={event=>editQuestion({image_url:event.target.value})}/><small>Use a public HTTPS image you have permission to share.</small></label>
+                {question.kind === 'location' && <label>Study city / location (context only)<input value={question.study_area || ''} disabled={!editable} onChange={event => editQuestion({ study_area: event.target.value, required: false })} /><small>GPS stays optional and does not verify authenticity.</small></label>}
+                <label>Question illustration URL (optional)<input type="url" value={question.image_url || ''} disabled={!editable} placeholder="https://…" onChange={event => editQuestion({ image_url: event.target.value })} /><small>Use a public HTTPS image you have permission to share.</small></label>
                 {["single", "multiple"].includes(question.kind) && (
                   <div className="choice-editor">
                     <label>Answer options</label>
@@ -2583,16 +2586,16 @@ function FormEditor({
                             editQuestion({
                               show_if: source
                                 ? {
-                                    question_id: source.id,
-                                    equals:
-                                      source.kind === "boolean"
-                                        ? true
-                                        : ["integer", "decimal"].includes(
-                                              source.kind,
-                                            )
-                                          ? 0
-                                          : "",
-                                  }
+                                  question_id: source.id,
+                                  equals:
+                                    source.kind === "boolean"
+                                      ? true
+                                      : ["integer", "decimal"].includes(
+                                        source.kind,
+                                      )
+                                        ? 0
+                                        : "",
+                                }
                                 : null,
                             });
                           }}
@@ -2729,17 +2732,17 @@ function FormQuestions({
                   {q.required && <b aria-label="required"> *</b>}
                 </strong>
               </label>
-              {q.image_url?.startsWith('https://') && <img className="answer-image" src={q.image_url} alt={`Illustration: ${q.label}`} referrerPolicy="no-referrer" loading="lazy"/>}
-              {['location','image'].includes(q.kind) ? <ExtraAnswer question={q} value={current[q.id]} onChange={value=>change(q.id,value)} /> : ["single", "multiple", "boolean"].includes(q.kind) ? (
+              {q.image_url?.startsWith('https://') && <img className="answer-image" src={q.image_url} alt={`Illustration: ${q.label}`} referrerPolicy="no-referrer" loading="lazy" />}
+              {['location', 'image'].includes(q.kind) ? <ExtraAnswer question={q} value={current[q.id]} onChange={value => change(q.id, value)} /> : ["single", "multiple", "boolean"].includes(q.kind) ? (
                 <fieldset
                   className={`answer-options ${q.kind === "boolean" ? "boolean-options" : ""}`}
                 >
                   <legend className="sr-only">{q.label}</legend>
                   {(q.kind === "boolean"
                     ? [
-                        { code: true, label: "Yes" },
-                        { code: false, label: "No" },
-                      ]
+                      { code: true, label: "Yes" },
+                      { code: false, label: "No" },
+                    ]
                     : q.choices
                   ).map((choice) => (
                     <label
@@ -2762,8 +2765,8 @@ function FormQuestions({
                               ? e.target.checked
                                 ? [...(current[q.id] || []), choice.code]
                                 : (current[q.id] || []).filter(
-                                    (c) => c !== choice.code,
-                                  )
+                                  (c) => c !== choice.code,
+                                )
                               : choice.code,
                           )
                         }
@@ -2919,7 +2922,7 @@ function Collection({
     setSaved("Saving on this device…");
     const currentSeq = ++seq.current;
     saveSerial.current = saveSerial.current
-      .catch(() => {})
+      .catch(() => { })
       .then(async () => {
         try {
           await storage.set(`${user.id}.draft.${form.id}`, {
@@ -3376,7 +3379,7 @@ function displayAnswer(question, value) {
 }
 
 function Responses({ project, user, forms, online, onExport, notify, analysis = false }) {
-  const [collectorFilter,setCollectorFilter]=useState(''),[sort,setSort]=useState('newest'),[from,setFrom]=useState(''),[until,setUntil]=useState('');
+  const [collectorFilter, setCollectorFilter] = useState(''), [sort, setSort] = useState('newest'), [from, setFrom] = useState(''), [until, setUntil] = useState('');
   const [responses, setResponses] = useState([]),
     [busy, setBusy] = useState(false),
     [selected, setSelected] = useState(null),
@@ -3396,12 +3399,12 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
     setResponses([]);
     setSelected(null);
     setFormFilter("");
-    setCollectorFilter('');setFrom('');setUntil('');setSort('newest');
+    setCollectorFilter(''); setFrom(''); setUntil(''); setSort('newest');
     load();
   }, [load]);
   const shown = responses.filter(
-      (r) => (!formFilter || r.form_id === formFilter) && (!collectorFilter||r.collector_id===collectorFilter) && (!from||(r.received_at||'').slice(0,10)>=from) && (!until||(r.received_at||'').slice(0,10)<=until),
-    ).sort((a,b)=>sort==='collector'?(a.collector_name||'').localeCompare(b.collector_name||''):sort==='oldest'?(a.received_at||'').localeCompare(b.received_at||''):(b.received_at||'').localeCompare(a.received_at||'')),
+    (r) => (!formFilter || r.form_id === formFilter) && (!collectorFilter || r.collector_id === collectorFilter) && (!from || (r.received_at || '').slice(0, 10) >= from) && (!until || (r.received_at || '').slice(0, 10) <= until),
+  ).sort((a, b) => sort === 'collector' ? (a.collector_name || '').localeCompare(b.collector_name || '') : sort === 'oldest' ? (a.received_at || '').localeCompare(b.received_at || '') : (b.received_at || '').localeCompare(a.received_at || '')),
     admin = user.role === "admin";
   return (
     <>
@@ -3453,13 +3456,13 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
           </Button>
         )}
       </PageHeading>
-      {admin && analysis && shown.length>0 && <QuestionnaireOverview responses={shown} forms={forms}/>}
-      {admin && !analysis && shown.length > 0 && <section className="panel" style={{padding:22, marginBottom:22}}><h3>Response insights</h3><p>{shown.length} submissions · {new Set(shown.map(r=>r.collector_id)).size} collectors · {new Set(shown.map(r=>r.form_id)).size} questionnaires. Choose a questionnaire below to inspect answer distributions and numeric means. Multiple-choice percentages may exceed 100%.</p>
-        {forms.filter(form=>!formFilter || form.id===formFilter).map(form=><details key={form.id} open={analysis}><summary>{form.title}</summary>
-          {form.questions.filter(q=>['single','multiple','boolean','integer','decimal'].includes(q.kind)).map(q=>{
-            const values=shown.filter(r=>r.form_id===form.id && r.statuses?.[q.id]==='answered').map(r=>r.answers[q.id]);
-            if(!values.length)return null;
-            return <ResponseChart key={q.id} question={q} values={values}/>;
+      {admin && analysis && shown.length > 0 && <QuestionnaireOverview responses={shown} forms={forms} />}
+      {admin && !analysis && shown.length > 0 && <section className="panel" style={{ padding: 22, marginBottom: 22 }}><h3>Response insights</h3><p>{shown.length} submissions · {new Set(shown.map(r => r.collector_id)).size} collectors · {new Set(shown.map(r => r.form_id)).size} questionnaires. Choose a questionnaire below to inspect answer distributions and numeric means. Multiple-choice percentages may exceed 100%.</p>
+        {forms.filter(form => !formFilter || form.id === formFilter).map(form => <details key={form.id} open={analysis}><summary>{form.title}</summary>
+          {form.questions.filter(q => ['single', 'multiple', 'boolean', 'integer', 'decimal'].includes(q.kind)).map(q => {
+            const values = shown.filter(r => r.form_id === form.id && r.statuses?.[q.id] === 'answered').map(r => r.answers[q.id]);
+            if (!values.length) return null;
+            return <ResponseChart key={q.id} question={q} values={values} />;
           })}</details>)}
       </section>}
       <div className="response-summary">
@@ -3507,9 +3510,9 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
             ))}
           </select>
         </label>
-        <label>Field visitor<select aria-label="Filter collector" value={collectorFilter} onChange={event=>setCollectorFilter(event.target.value)}><option value="">All collectors</option>{[...new Map(responses.map(r=>[r.collector_id,r.collector_name||r.collector_id])).entries()].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
-        <label>From (UTC)<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label><label>Through (UTC)<input type="date" value={until} onChange={event=>setUntil(event.target.value)}/></label>
-        <label>Sort<select value={sort} onChange={event=>setSort(event.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="collector">Collector name</option></select></label>
+        <label>Field visitor<select aria-label="Filter collector" value={collectorFilter} onChange={event => setCollectorFilter(event.target.value)}><option value="">All collectors</option>{[...new Map(responses.map(r => [r.collector_id, r.collector_name || r.collector_id])).entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+        <label>From (UTC)<input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label><label>Through (UTC)<input type="date" value={until} onChange={event => setUntil(event.target.value)} /></label>
+        <label>Sort<select value={sort} onChange={event => setSort(event.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="collector">Collector name</option></select></label>
         <p className="muted">Date and collector filters affect this view and charts. Downloads include all responses for the selected questionnaire.</p>
       </div>
       <section className="panel response-table-panel">
@@ -3640,7 +3643,7 @@ function Profile({ user, org, project, projects, stats, admin, navigate }) {
         description="A quick view of your account, organization, and current access."
       />
       <section className="profile-hero panel">
-        <ProfilePicture user={user}/>
+        <ProfilePicture user={user} />
         <div className="profile-identity">
           <span className="eyebrow">SIGNED IN AS</span>
           <h2>{user.name}</h2>
@@ -4005,7 +4008,7 @@ function Team({ project, user, online, notify, refresh }) {
               Custom code (optional)
               <input
                 disabled={firebaseEnabled && !isDemoMode()}
-                  value={orgInviteCode}
+                value={orgInviteCode}
                 onChange={(e) => setOrgInviteCode(e.target.value)}
                 placeholder="Leave blank to auto-generate"
               />
@@ -4192,56 +4195,56 @@ function Team({ project, user, online, notify, refresh }) {
         )}
         {members.length ? (
           visibleMembers.length ? (
-          <div className="member-profile-grid">
-            {visibleMembers.map((member) => (
-              <article className="member-profile-card" key={member.id}>
-                <span
-                  className={`profile-avatar small ${member.role === "admin" ? "" : "light"}`}
-                >
-                  {member.name.slice(0, 2).toUpperCase()}
-                </span>
-                <div className="member-profile-copy">
-                  <strong>{member.name}</strong>
-                  <span className="mono">{member.login_id}</span>
-                  {member.id === user.id && <em>You</em>}
-                </div>
-                <span
-                  className={`badge ${member.role === "admin" ? "green" : "neutral"}`}
-                >
-                  {member.role === "admin" ? "Administrator" : "Field surveyor"}
-                </span>
-                <p className="member-access">
-                  {member.role === "admin"
-                    ? "Manage & export"
-                    : "Collect project responses"}
-                </p>
-                {member.role !== "admin" && online && !firebaseEnabled && (
-                  <div className="member-actions">
-                    <button
-                      type="button"
-                      className="text-button"
-                      disabled={busy}
-                      title="Generate password recovery code"
-                      onClick={() => resetMember(member)}
-                    >
-                      <KeyRound size={14} />
-                      Reset access
-                    </button>
-                    <button
-                      type="button"
-                      className="text-button danger-text"
-                      disabled={busy}
-                      title="Revoke study membership"
-                      onClick={() => revokeMember(member)}
-                    >
-                      <UserX size={14} />
-                      Remove
-                    </button>
+            <div className="member-profile-grid">
+              {visibleMembers.map((member) => (
+                <article className="member-profile-card" key={member.id}>
+                  <span
+                    className={`profile-avatar small ${member.role === "admin" ? "" : "light"}`}
+                  >
+                    {member.name.slice(0, 2).toUpperCase()}
+                  </span>
+                  <div className="member-profile-copy">
+                    <strong>{member.name}</strong>
+                    <span className="mono">{member.login_id}</span>
+                    {member.id === user.id && <em>You</em>}
                   </div>
-                )}
-              </article>
-            ))}
-          </div>
+                  <span
+                    className={`badge ${member.role === "admin" ? "green" : "neutral"}`}
+                  >
+                    {member.role === "admin" ? "Administrator" : "Field surveyor"}
+                  </span>
+                  <p className="member-access">
+                    {member.role === "admin"
+                      ? "Manage & export"
+                      : "Collect project responses"}
+                  </p>
+                  {member.role !== "admin" && online && !firebaseEnabled && (
+                    <div className="member-actions">
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={busy}
+                        title="Generate password recovery code"
+                        onClick={() => resetMember(member)}
+                      >
+                        <KeyRound size={14} />
+                        Reset access
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button danger-text"
+                        disabled={busy}
+                        title="Revoke study membership"
+                        onClick={() => revokeMember(member)}
+                      >
+                        <UserX size={14} />
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
           ) : (
             <Empty
               icon={Search}
@@ -4356,10 +4359,10 @@ function Modal({ title, onClose, children, wide = false }) {
 }
 function ProjectModal({ project, onClose, onSave }) {
   const [values, setValues] = useState({
-      name: project?.name || "",
-      description: project?.description || "",
-      cities: project?.cities.join(", ") || "",
-    }),
+    name: project?.name || "",
+    description: project?.description || "",
+    cities: project?.cities.join(", ") || "",
+  }),
     [busy, setBusy] = useState(false);
   return (
     <Modal
@@ -4612,9 +4615,11 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
               />
             </label>
           ) : (
-            <label>
+            <div className="field-block">
               <div className="import-text-head">
-                <span>Questionnaire text</span>
+                <label htmlFor="import-questionnaire-textarea">
+                  Questionnaire text
+                </label>
                 <span
                   className={`word-counter ${wordCount > MAX_IMPORT_WORDS ? "over" : ""}`}
                 >
@@ -4623,6 +4628,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                 </span>
               </div>
               <textarea
+                id="import-questionnaire-textarea"
                 aria-label="Questionnaire text"
                 rows="11"
                 value={text}
@@ -4631,7 +4637,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                   "Study title\n\nSection 1: Demographics\n1. What is your age in completed years?\n2. Which services do you use? a) Transit  b) Healthcare"
                 }
               />
-            </label>
+            </div>
           )}
           {progress && (
             <div className="import-progress" role="status">
