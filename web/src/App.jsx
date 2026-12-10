@@ -215,6 +215,7 @@ function App() {
     [message, setMessage] = useState(null),
     [storageError, setStorageError] = useState("");
   const [editor, setEditor] = useState(null),
+    [history, setHistory] = useState([]),
     [mobileNav, setMobileNav] = useState(false),
     [installPrompt, setInstallPrompt] = useState(null),
     [projectModal, setProjectModal] = useState(false),
@@ -416,10 +417,36 @@ function App() {
   const navigate = (next) => {
     if (!canLeaveEditor()) return;
     editorDirty.current = false;
+    if (next !== screen) {
+      setHistory((prev) => [...prev.slice(-14), screen]);
+    }
     setScreen(next);
     setEditor(null);
     setMobileNav(false);
     window.scrollTo(0, 0);
+  };
+  const canGoBack = Boolean(editor || history.length > 0 || screen !== "overview");
+  const goBack = () => {
+    if (editor) {
+      if (!canLeaveEditor()) return;
+      editorDirty.current = false;
+      setEditor(null);
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (history.length > 0) {
+      const prev = history[history.length - 1];
+      setHistory((items) => items.slice(0, -1));
+      setScreen(prev);
+      setMobileNav(false);
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (screen !== "overview") {
+      setScreen("overview");
+      setMobileNav(false);
+      window.scrollTo(0, 0);
+    }
   };
   useEffect(() => {
     if (!boot) return;
@@ -465,6 +492,7 @@ function App() {
       await storage.del("session");
       setBoot(null);
       setEditor(null);
+      setHistory([]);
       setQueue([]);
       setOfflineSession(false);
     } catch (error) {
@@ -486,6 +514,7 @@ function App() {
       await storage.del("session");
       setBoot(null);
       setEditor(null);
+      setHistory([]);
       setQueue([]);
       setOfflineSession(false);
       setScreen("overview");
@@ -599,9 +628,42 @@ function App() {
             >
               <Menu size={21} />
             </button>
-            <span>Workspace</span>
+            {canGoBack && (
+              <button
+                type="button"
+                className="topbar-back"
+                aria-label="Go back"
+                title="Go back"
+                onClick={goBack}
+              >
+                <ArrowLeft size={15} />
+                <span>Back</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="breadcrumb-link"
+              onClick={() => navigate("overview")}
+              title="Go to Study overview"
+            >
+              Workspace
+            </button>
             <ChevronRight size={14} />
-            <strong>{NAV.find((n) => n[0] === screen)?.[1]}</strong>
+            {editor ? (
+              <>
+                <button
+                  type="button"
+                  className="breadcrumb-link"
+                  onClick={goBack}
+                >
+                  {NAV.find((n) => n[0] === screen)?.[1]}
+                </button>
+                <ChevronRight size={14} />
+                <strong>{editor.title?.trim() || "Questionnaire editor"}</strong>
+              </>
+            ) : (
+              <strong>{NAV.find((n) => n[0] === screen)?.[1]}</strong>
+            )}
           </div>
           <div className="topbar-right">
             <button
@@ -3506,7 +3568,7 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
           </Button>
         )}
       </PageHeading>
-      {admin && analysis && shown.length > 0 && <QuestionnaireOverview responses={shown} forms={forms} />}
+      {admin && analysis && <QuestionnaireOverview responses={shown} forms={forms} project={project} notify={notify} />}
       {admin && !analysis && shown.length > 0 && <section className="panel" style={{ padding: 22, marginBottom: 22 }}><h3>Response insights</h3><p>{shown.length} submissions · {new Set(shown.map(r => r.collector_id)).size} collectors · {new Set(shown.map(r => r.form_id)).size} questionnaires. Choose a questionnaire below to inspect answer distributions and numeric means. Multiple-choice percentages may exceed 100%.</p>
         {forms.filter(form => !formFilter || form.id === formFilter).map(form => <details key={form.id} open={analysis}><summary>{form.title}</summary>
           {form.questions.filter(q => ['single', 'multiple', 'boolean', 'integer', 'decimal'].includes(q.kind)).map(q => {

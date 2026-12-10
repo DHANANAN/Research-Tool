@@ -4,17 +4,20 @@ import {
   Download,
   FileAudio,
   FileText,
+  LoaderCircle,
   Mic,
   MicOff,
   Pause,
   Play,
   Plus,
   Save,
+  Sparkles,
   Square,
   Trash2,
   Upload,
 } from "lucide-react";
 import { all, del, set } from "./storage.js";
+import { transcribeAudioWithAI } from "./ai-service.js";
 
 const LANGUAGES = [
   ["en-IN", "English (India)"],
@@ -124,6 +127,7 @@ export function QuestionDictation({
   const [audioClip, setAudioClip] = useState(null); // { url, blob, mimeType, durationSec }
   const [seconds, setSeconds] = useState(0);
   const [speechNote, setSpeechNote] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
   const mediaRecRef = useRef(null);
   const streamRef = useRef(null);
   const recogRef = useRef(null);
@@ -322,19 +326,41 @@ export function QuestionDictation({
           </span>
         )}
         {audioClip && !recording && (
-          <button
-            type="button"
-            className="text-button"
-            onClick={() =>
-              triggerDownload(
-                audioClip.blob,
-                `${safeSlug(questionLabel)}.${extForMime(audioClip.mimeType)}`,
-              )
-            }
-          >
-            <Download size={14} />
-            Save audio ({formatDuration(audioClip.durationSec)})
-          </button>
+          <>
+            <button
+              type="button"
+              className="text-button"
+              disabled={aiBusy}
+              onClick={async () => {
+                setAiBusy(true);
+                try {
+                  const res = await transcribeAudioWithAI(audioClip.blob, "en-IN");
+                  onChange(res.transcript);
+                  notify?.(`Transcribed cleanly with ${res.model}.`);
+                } catch (e) {
+                  notify?.(e?.message || "AI transcription failed.", true);
+                } finally {
+                  setAiBusy(false);
+                }
+              }}
+            >
+              {aiBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+              {aiBusy ? "Transcribing…" : "Transcribe with AI"}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() =>
+                triggerDownload(
+                  audioClip.blob,
+                  `${safeSlug(questionLabel)}.${extForMime(audioClip.mimeType)}`,
+                )
+              }
+            >
+              <Download size={14} />
+              Save audio ({formatDuration(audioClip.durationSec)})
+            </button>
+          </>
         )}
       </div>
       {speechNote && <small className="muted">{speechNote}</small>}
@@ -377,6 +403,7 @@ export default function AudioStudio({
   const [savedList, setSavedList] = useState([]);
   const [targetField, setTargetField] = useState("");
   const [saving, setSaving] = useState(false);
+  const [aiTranscribing, setAiTranscribing] = useState(false);
 
   const mediaRecRef = useRef(null);
   const streamRef = useRef(null);
@@ -847,6 +874,28 @@ export default function AudioStudio({
               {formatBytes(currentClip.blob.size)})
             </strong>
             <div className="audio-preview-actions">
+              <button
+                type="button"
+                className="btn secondary small"
+                disabled={aiTranscribing}
+                onClick={async () => {
+                  setAiTranscribing(true);
+                  try {
+                    const res = await transcribeAudioWithAI(currentClip.blob, language);
+                    setTranscript((prev) =>
+                      prev.trim() ? `${prev.trim()}\n${res.transcript}` : res.transcript,
+                    );
+                    notify?.(`Audio transcribed with ${res.model}.`);
+                  } catch (e) {
+                    notify?.(e?.message || "AI audio transcription failed.", true);
+                  } finally {
+                    setAiTranscribing(false);
+                  }
+                }}
+              >
+                {aiTranscribing ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+                {aiTranscribing ? "Transcribing…" : "Transcribe with AI"}
+              </button>
               <button
                 type="button"
                 className="btn secondary small"

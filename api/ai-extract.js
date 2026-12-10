@@ -123,7 +123,25 @@ function parseJsonClean(raw) {
   return JSON.parse(start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned);
 }
 
-async function callGeminiModelChain(key, models, userPrompt) {
+const ANALYZE_SYSTEM = `You are a careful academic research statistician and qualitative analyst. Analyze ONLY the verified aggregated dataset digest provided.
+STRICT ACCURACY RULES:
+- Cite ONLY exact numbers, percentages, sample sizes (n), and verbatim excerpts present in the digest. NEVER invent statistics or misinterpret skipped items.
+- Respect answered_count vs applicable_count accurately.
+- Return strictly valid JSON with keys:
+  {
+    "headline": "1 crisp headline summarizing the dataset state",
+    "executiveSummary": ["3 to 5 concrete bullet points with observed numbers"],
+    "keyPatterns": ["3 to 5 notable quantitative distributions, disparities, or risk signals"],
+    "qualitativeThemes": ["2 to 4 themes from open-text answers, or state that no open-text responses were recorded"],
+    "dataQuality": ["2 to 3 observations about completion rate, missing slots, or collector balance"],
+    "recommendations": ["2 to 3 actionable study or policy next steps grounded in findings"]
+  }`;
+
+async function callGeminiModelChain(
+  key,
+  models,
+  { systemPrompt, contents, responseMimeType },
+) {
   let lastErr = "Gemini request failed";
   for (const model of models) {
     try {
@@ -136,11 +154,13 @@ async function callGeminiModelChain(key, models, userPrompt) {
             "x-goog-api-key": key,
           },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            ...(systemPrompt
+              ? { systemInstruction: { parts: [{ text: systemPrompt }] } }
+              : {}),
+            contents,
             generationConfig: {
-              temperature: 0.1,
-              responseMimeType: "application/json",
+              temperature: 0.15,
+              ...(responseMimeType ? { responseMimeType } : {}),
               ...(model.startsWith("gemini-4") || model.startsWith("gemini-3")
                 ? { thinkingConfig: { thinkingBudget: 512 } }
                 : {}),
@@ -164,7 +184,7 @@ async function callGeminiModelChain(key, models, userPrompt) {
         lastErr = `Empty response from ${model}`;
         continue;
       }
-      return { parsed: parseJsonClean(textPart), modelUsed: model };
+      return { text: textPart.trim(), modelUsed: model };
     } catch (e) {
       lastErr = e?.message || String(e);
     }
@@ -172,17 +192,44 @@ async function callGeminiModelChain(key, models, userPrompt) {
   throw new Error(lastErr);
 }
 
-async function callLLM(creds, text, split) {
-  const { provider, key } = creds;
-  const userPrompt = `Split mode: ${split ? "Create separate draft objects in `drafts` per major section" : "Keep all sections together in ONE single draft object inside `drafts`"}.\n\nDOCUMENT TEXT:\n${text.slice(0, 120000)}`;
+const PROVIDER_CONFIGS = {
+  openrouter: {
+    endpoint: "https://openrouter.ai/api/v1/chat/completions",
+    model: "qwen/qwen-2.5-72b-instruct",
+  },
+  huggingface: {
+    endpoint: "https://router.huggingface.co/v1/chat/completions",
+    model: "Qwen/Qwen2.5-72B-Instruct",
+  },
+  dashscope: {
+    endpoint:
+      "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+    model: "qwen-plus",
+  },
+  together: {
+    endpoint: "https://api.together.xyz/v1/chat/completions",
+    model: "Qwen/Qwen2.5-72B-Instruct-Turbo",
+  },
+  groq: {
+    endpoint: "https://api.groq.com/openai/v1/chat/completions",
+    model: "qwen/qwen3-32b",
+  },
+  openai: {
+    endpoint: "https://api.openai.com/v1/chat/completions",
+    model: "gpt-4o-mini",
+  },
+};
 
+async function runTextAI(creds, { systemPrompt, userPrompt, expectJson, modelsOverride }) {
+  const { provider, key } = creds;
   if (
     provider === "gemini" ||
     provider === "gemini-hydrogen" ||
     provider === "gemini-neon"
   ) {
     const models =
-      provider === "gemini-neon"
+      modelsOverride ||
+      (provider === "gemini-neon"
         ? [
             "gemini-4-neon",
             "gemini-4-hydrogen",
@@ -196,41 +243,22 @@ async function callLLM(creds, text, split) {
             "gemini-3.8-flash",
             "gemini-flash-latest",
             "gemini-4-neon",
-          ];
-    return callGeminiModelChain(key, models, userPrompt);
+          ]);
+    const res = await callGeminiModelChain(key, models, {
+      systemPrompt,
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      responseMimeType: expectJson ? "application/json" : undefined,
+    });
+    return {
+      result: expectJson ? parseJsonClean(res.text) : res.text,
+      modelUsed: res.modelUsed,
+    };
   }
 
-  const providerConfigs = {
-    openrouter: {
-      endpoint: "https://openrouter.ai/api/v1/chat/completions",
-      model: "qwen/qwen-2.5-72b-instruct",
-    },
-    huggingface: {
-      endpoint: "https://router.huggingface.co/v1/chat/completions",
-      model: "Qwen/Qwen2.5-72B-Instruct",
-    },
-    dashscope: {
-      endpoint: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
-      model: "qwen-plus",
-    },
-    together: {
-      endpoint: "https://api.together.xyz/v1/chat/completions",
-      model: "Qwen/Qwen2.5-72B-Instruct-Turbo",
-    },
-    groq: {
-      endpoint: "https://api.groq.com/openai/v1/chat/completions",
-      model: "qwen/qwen3-32b",
-    },
-    custom: {
-      endpoint: creds.baseUrl,
-      model: creds.model,
-    },
-    openai: {
-      endpoint: "https://api.openai.com/v1/chat/completions",
-      model: "gpt-4o-mini",
-    },
-  };
-  const cfg = providerConfigs[provider] || providerConfigs.openai;
+  const cfg =
+    provider === "custom"
+      ? { endpoint: creds.baseUrl, model: creds.model }
+      : PROVIDER_CONFIGS[provider] || PROVIDER_CONFIGS.openai;
 
   const resp = await fetch(cfg.endpoint, {
     method: "POST",
@@ -240,10 +268,10 @@ async function callLLM(creds, text, split) {
     },
     body: JSON.stringify({
       model: cfg.model,
-      temperature: 0.1,
-      response_format: { type: "json_object" },
+      temperature: 0.15,
+      ...(expectJson ? { response_format: { type: "json_object" } } : {}),
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
     }),
@@ -253,7 +281,10 @@ async function callLLM(creds, text, split) {
   const data = await resp.json();
   const raw = data?.choices?.[0]?.message?.content;
   if (!raw) throw new Error("Empty AI response");
-  return { parsed: parseJsonClean(raw), modelUsed: cfg.model };
+  return {
+    result: expectJson ? parseJsonClean(raw) : raw.trim(),
+    modelUsed: cfg.model,
+  };
 }
 
 function normalizeDrafts(payload) {
@@ -316,7 +347,6 @@ function normalizeDrafts(payload) {
     }
     if (!questions.some((q) => q.kind !== "section")) continue;
 
-    // Auto-chunk >200 items cleanly if needed
     for (let i = 0; i < questions.length; i += 200) {
       const baseTitle =
         String(d?.title || "Imported questionnaire").trim().slice(0, 120) ||
@@ -359,16 +389,9 @@ module.exports = async function handler(request, response) {
       body = {};
     }
   }
-  const text = String(body?.text || "").trim();
-  const split = Boolean(body?.split);
+  const task = String(body?.task || "extract").trim();
   const apiKey = String(body?.apiKey || "").trim();
   const requestedProvider = String(body?.provider || "").trim();
-
-  if (!text) {
-    response.statusCode = 400;
-    response.end(JSON.stringify({ error: "No document text provided." }));
-    return;
-  }
 
   const creds = detectProvider(process.env, apiKey, requestedProvider);
   if (!creds) {
@@ -378,8 +401,125 @@ module.exports = async function handler(request, response) {
   }
 
   try {
-    const { parsed, modelUsed } = await callLLM(creds, text, split);
-    const drafts = normalizeDrafts(parsed);
+    if (task === "analyze") {
+      const digest = body?.digest;
+      if (!digest) {
+        response.statusCode = 400;
+        response.end(JSON.stringify({ error: "No dataset digest provided." }));
+        return;
+      }
+      const { result, modelUsed } = await runTextAI(creds, {
+        systemPrompt: ANALYZE_SYSTEM,
+        userPrompt: `Analyze this verified dataset digest accurately:\n${JSON.stringify(digest).slice(0, 95000)}`,
+        expectJson: true,
+      });
+      response.statusCode = 200;
+      response.end(
+        JSON.stringify({
+          available: true,
+          provider: creds.provider,
+          model: modelUsed,
+          analysis: result,
+        }),
+      );
+      return;
+    }
+
+    if (task === "ask") {
+      const digest = body?.digest;
+      const question = String(body?.question || "").trim();
+      if (!digest || !question) {
+        response.statusCode = 400;
+        response.end(JSON.stringify({ error: "Provide a dataset digest and question." }));
+        return;
+      }
+      const { result, modelUsed } = await runTextAI(creds, {
+        systemPrompt:
+          "You are an objective academic research assistant. Answer the researcher's question using ONLY the verified dataset digest provided. Quote exact counts, ratios, and percentages accurately, never extrapolate beyond recorded responses, and keep your answer concise and presentation-ready.",
+        userPrompt: `DATASET DIGEST:\n${JSON.stringify(digest).slice(0, 95000)}\n\nRESEARCHER QUESTION:\n${question}`,
+        expectJson: false,
+      });
+      response.statusCode = 200;
+      response.end(
+        JSON.stringify({
+          available: true,
+          provider: creds.provider,
+          model: modelUsed,
+          answer: result,
+        }),
+      );
+      return;
+    }
+
+    if (task === "transcribe") {
+      const audioBase64 = String(body?.audioBase64 || "").trim();
+      const mimeType = String(body?.mimeType || "audio/webm").trim();
+      const language = String(body?.language || "en-IN").trim();
+      if (!audioBase64) {
+        response.statusCode = 400;
+        response.end(JSON.stringify({ error: "No audio data provided." }));
+        return;
+      }
+      if (
+        !["gemini", "gemini-hydrogen", "gemini-neon"].includes(creds.provider)
+      ) {
+        response.statusCode = 200;
+        response.end(
+          JSON.stringify({
+            available: false,
+            reason: "Audio AI transcription requires a Gemini API key.",
+          }),
+        );
+        return;
+      }
+      const res = await callGeminiModelChain(
+        creds.key,
+        [
+          "gemini-3.5-transcribe",
+          "gemini-4-hydrogen",
+          "gemini-3.8-flash",
+          "gemini-flash-latest",
+        ],
+        {
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: `Transcribe the spoken speech in this interview audio verbatim (language hint: ${language}). Output ONLY clean punctuated transcript text with no markdown headers or commentary.`,
+                },
+                { inlineData: { mimeType, data: audioBase64 } },
+              ],
+            },
+          ],
+        },
+      );
+      response.statusCode = 200;
+      response.end(
+        JSON.stringify({
+          available: true,
+          provider: creds.provider,
+          model: res.modelUsed,
+          transcript: res.text,
+        }),
+      );
+      return;
+    }
+
+    // Default task === "extract"
+    const text = String(body?.text || "").trim();
+    const split = Boolean(body?.split);
+    if (!text) {
+      response.statusCode = 400;
+      response.end(JSON.stringify({ error: "No document text provided." }));
+      return;
+    }
+    const { result, modelUsed } = await runTextAI(creds, {
+      systemPrompt: SYSTEM_PROMPT,
+      userPrompt: `Split mode: ${split ? "Create separate draft objects in `drafts` per major section" : "Keep all sections together in ONE single draft object inside `drafts`"}.\n\nDOCUMENT TEXT:\n${text.slice(0, 120000)}`,
+      expectJson: true,
+    });
+    const drafts = normalizeDrafts(result);
     if (!drafts.length) {
       response.statusCode = 200;
       response.end(JSON.stringify({ available: false, reason: "empty_ai" }));
