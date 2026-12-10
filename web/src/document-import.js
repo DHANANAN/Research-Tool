@@ -1093,7 +1093,7 @@ export function parseQuestionnaires(text, split = true) {
 export async function extractWithAI(
   text,
   split = false,
-  { apiKey = "", onProgress, skipNetwork = false } = {},
+  { apiKey = "", provider = "", onProgress, skipNetwork = false } = {},
 ) {
   const words = countWords(text);
   if (words > MAX_IMPORT_WORDS) {
@@ -1111,7 +1111,7 @@ export async function extractWithAI(
       const resp = await fetch("/api/ai-extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, split, apiKey }),
+        body: JSON.stringify({ text, split, apiKey, provider }),
         signal: AbortSignal.timeout(26000),
       });
       if (resp.ok) {

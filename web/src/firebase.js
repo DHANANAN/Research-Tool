@@ -384,6 +384,12 @@ async function request(path, { method = "GET", body: input = {} }) {
       if (f.org_id !== user.org_id || user.role !== "admin")
         throw fail("Administrator access required.", 403);
       const action = fr[2];
+      if (!action && method === "DELETE") {
+        if (f.status !== "draft")
+          throw fail("Only unpublished drafts can be deleted.", 409);
+        tx.delete(r);
+        return { ok: true };
+      }
       let updated;
       if (action === "revise") {
         updated = {

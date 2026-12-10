@@ -55,33 +55,71 @@ Return ONLY valid JSON matching this exact shape:
   ]
 }`;
 
-function detectProvider(env, userKey) {
+function detectProvider(env, userKey, requestedProvider) {
   const key = (userKey || "").trim();
+  const req = (requestedProvider || "").trim().toLowerCase();
   if (key) {
+    if (req && req !== "auto") return { provider: req, key };
     if (key.startsWith("AIza")) return { provider: "gemini", key };
     if (key.startsWith("gsk_")) return { provider: "groq", key };
+    if (key.startsWith("hf_")) return { provider: "huggingface", key };
     if (key.startsWith("sk-or-")) return { provider: "openrouter", key };
     return { provider: "openai", key };
   }
-  if (env.GEMINI_API_KEY || env.GOOGLE_API_KEY) {
+  if (env.OPENROUTER_API_KEY && (!req || req === "openrouter")) {
+    return { provider: "openrouter", key: env.OPENROUTER_API_KEY.trim() };
+  }
+  if (
+    (env.HF_TOKEN || env.HUGGINGFACE_API_KEY) &&
+    (!req || req === "huggingface")
+  ) {
+    return {
+      provider: "huggingface",
+      key: (env.HF_TOKEN || env.HUGGINGFACE_API_KEY).trim(),
+    };
+  }
+  if (env.DASHSCOPE_API_KEY && (!req || req === "dashscope")) {
+    return { provider: "dashscope", key: env.DASHSCOPE_API_KEY.trim() };
+  }
+  if (env.TOGETHER_API_KEY && (!req || req === "together")) {
+    return { provider: "together", key: env.TOGETHER_API_KEY.trim() };
+  }
+  if (env.GROQ_API_KEY && (!req || req === "groq")) {
+    return { provider: "groq", key: env.GROQ_API_KEY.trim() };
+  }
+  if (env.AI_API_KEY && env.AI_BASE_URL) {
+    return {
+      provider: "custom",
+      key: env.AI_API_KEY.trim(),
+      baseUrl: env.AI_BASE_URL.trim(),
+      model: env.AI_MODEL?.trim() || "qwen2.5-72b-instruct",
+    };
+  }
+  if ((env.GEMINI_API_KEY || env.GOOGLE_API_KEY) && (!req || req === "gemini")) {
     return {
       provider: "gemini",
       key: (env.GEMINI_API_KEY || env.GOOGLE_API_KEY).trim(),
     };
   }
-  if (env.OPENAI_API_KEY) {
+  if (env.OPENAI_API_KEY && (!req || req === "openai")) {
     return { provider: "openai", key: env.OPENAI_API_KEY.trim() };
-  }
-  if (env.GROQ_API_KEY) {
-    return { provider: "groq", key: env.GROQ_API_KEY.trim() };
-  }
-  if (env.OPENROUTER_API_KEY) {
-    return { provider: "openrouter", key: env.OPENROUTER_API_KEY.trim() };
   }
   return null;
 }
 
-async function callLLM({ provider, key }, text, split) {
+function parseJsonClean(raw) {
+  const cleaned = String(raw || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  return JSON.parse(start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned);
+}
+
+async function callLLM(creds, text, split) {
+  const { provider, key } = creds;
   const userPrompt = `Split mode: ${split ? "Create separate draft objects in `drafts` per major section" : "Keep all sections together in ONE single draft object inside `drafts`"}.\n\nDOCUMENT TEXT:\n${text.slice(0, 120000)}`;
 
   if (provider === "gemini") {
@@ -105,30 +143,49 @@ async function callLLM({ provider, key }, text, split) {
     const data = await resp.json();
     const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!raw) throw new Error("Empty Gemini response");
-    return JSON.parse(raw);
+    return parseJsonClean(raw);
   }
 
-  const endpoint =
-    provider === "groq"
-      ? "https://api.groq.com/openai/v1/chat/completions"
-      : provider === "openrouter"
-        ? "https://openrouter.ai/api/v1/chat/completions"
-        : "https://api.openai.com/v1/chat/completions";
-  const model =
-    provider === "groq"
-      ? "llama-3.3-70b-versatile"
-      : provider === "openrouter"
-        ? "google/gemini-2.5-flash"
-        : "gpt-4o-mini";
+  const providerConfigs = {
+    openrouter: {
+      endpoint: "https://openrouter.ai/api/v1/chat/completions",
+      model: "qwen/qwen-2.5-72b-instruct",
+    },
+    huggingface: {
+      endpoint: "https://router.huggingface.co/v1/chat/completions",
+      model: "Qwen/Qwen2.5-72B-Instruct",
+    },
+    dashscope: {
+      endpoint: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+      model: "qwen-plus",
+    },
+    together: {
+      endpoint: "https://api.together.xyz/v1/chat/completions",
+      model: "Qwen/Qwen2.5-72B-Instruct-Turbo",
+    },
+    groq: {
+      endpoint: "https://api.groq.com/openai/v1/chat/completions",
+      model: "qwen/qwen3-32b",
+    },
+    custom: {
+      endpoint: creds.baseUrl,
+      model: creds.model,
+    },
+    openai: {
+      endpoint: "https://api.openai.com/v1/chat/completions",
+      model: "gpt-4o-mini",
+    },
+  };
+  const cfg = providerConfigs[provider] || providerConfigs.openai;
 
-  const resp = await fetch(endpoint, {
+  const resp = await fetch(cfg.endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${key}`,
     },
     body: JSON.stringify({
-      model,
+      model: cfg.model,
       temperature: 0.1,
       response_format: { type: "json_object" },
       messages: [
@@ -142,7 +199,7 @@ async function callLLM({ provider, key }, text, split) {
   const data = await resp.json();
   const raw = data?.choices?.[0]?.message?.content;
   if (!raw) throw new Error("Empty AI response");
-  return JSON.parse(raw);
+  return parseJsonClean(raw);
 }
 
 function normalizeDrafts(payload) {
@@ -251,6 +308,7 @@ module.exports = async function handler(request, response) {
   const text = String(body?.text || "").trim();
   const split = Boolean(body?.split);
   const apiKey = String(body?.apiKey || "").trim();
+  const requestedProvider = String(body?.provider || "").trim();
 
   if (!text) {
     response.statusCode = 400;
@@ -258,7 +316,7 @@ module.exports = async function handler(request, response) {
     return;
   }
 
-  const creds = detectProvider(process.env, apiKey);
+  const creds = detectProvider(process.env, apiKey, requestedProvider);
   if (!creds) {
     response.statusCode = 200;
     response.end(JSON.stringify({ available: false, reason: "no_ai_key" }));

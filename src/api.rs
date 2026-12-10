@@ -141,7 +141,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/{id}/members/{uid}/reset", post(reset_member))
         .route("/api/projects/{id}/members/{uid}", delete(revoke_member))
         .route("/api/projects/{id}/forms", post(create_form))
-        .route("/api/forms/{id}", put(update_form))
+        .route("/api/forms/{id}", put(update_form).delete(delete_form))
         .route("/api/forms/{id}/publish", post(publish))
         .route("/api/forms/{id}/revise", post(revise))
         .route("/api/forms/{id}/close", post(close_form))
@@ -751,6 +751,24 @@ async fn update_form(
     )?;
     db::audit(&db, &u.id, &f.project_id, "form.edit", &id)?;
     Ok(Json(f))
+}
+async fn delete_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let u = user(&state, &headers)?;
+    let db = lock(&state)?;
+    let f = form(&db, &id)?;
+    access(&db, &u, &f.project_id, true)?;
+    if f.status != "draft" {
+        return Err(conflict(
+            "Only unpublished drafts can be deleted. Close published questionnaires instead.",
+        ));
+    }
+    db.execute("DELETE FROM forms WHERE id=?1", [&id])?;
+    db::audit(&db, &u.id, &f.project_id, "form.delete", &id)?;
+    Ok(Json(json!({"ok":true})))
 }
 async fn publish(
     State(state): State<AppState>,

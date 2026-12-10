@@ -1803,6 +1803,21 @@ function Forms({
     [filter, setFilter] = useState("all"),
     [importOpen, setImportOpen] = useState(false),
     [shared, setShared] = useState(null);
+  const deleteDraft = async (form) => {
+    if (
+      !window.confirm(
+        `Delete draft "${form.title}"? This cannot be undone.`,
+      )
+    )
+      return;
+    try {
+      await api(`/api/forms/${form.id}`, { method: "DELETE" });
+      await refresh();
+      notify("Draft deleted.");
+    } catch (error) {
+      notify(error.message, true);
+    }
+  };
   const share = async (form) => {
     if (form.status !== 'published') { notify('Open Edit questionnaire, review it, and select Publish version. Then use Share questionnaire.'); return; }
     if (!firebaseEnabled || isDemoMode()) { notify('Public links require a signed-in Firebase cloud workspace. Playground records stay on this device.'); return; }
@@ -1938,6 +1953,16 @@ function Forms({
                 {form.status === "draft" ? "Unpublished" : "Version protected"}
               </span>
               {admin && <Button small variant="secondary" onClick={() => share(form)}>Share questionnaire</Button>}
+              {admin && form.status === "draft" && (
+                <button
+                  type="button"
+                  className="text-button danger-text"
+                  onClick={() => deleteDraft(form)}
+                >
+                  <Trash2 size={14} />
+                  Delete draft
+                </button>
+              )}
             </div>
           </article>
         ))}
@@ -4525,6 +4550,9 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
     [aiKey, setAiKey] = useState(
       () => sessionStorage.getItem("research-ai-key") || "",
     ),
+    [aiProvider, setAiProvider] = useState(
+      () => sessionStorage.getItem("research-ai-provider") || "auto",
+    ),
     [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(null),
     [result, setResult] = useState(null);
@@ -4563,6 +4591,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
         setText(extracted);
         const candidates = await extractWithAI(extracted, splitSections, {
           apiKey: aiKey,
+          provider: aiProvider === "auto" ? "" : aiProvider,
           onProgress: setProgress,
           skipNetwork,
         });
@@ -4582,6 +4611,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
         }
         const candidates = await extractWithAI(text, splitSections, {
           apiKey: aiKey,
+          provider: aiProvider === "auto" ? "" : aiProvider,
           onProgress: setProgress,
           skipNetwork,
         });
@@ -4710,9 +4740,29 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             questionnaire)
           </label>
           <details className="checkpoint-details" style={{ marginTop: 8 }}>
-            <summary>AI extraction settings (optional)</summary>
+            <summary>AI extraction settings (Qwen / Gemini / OpenAI / Groq)</summary>
             <label style={{ marginTop: 8 }}>
-              Gemini / OpenAI / Groq API key (optional for session)
+              Model provider
+              <select
+                value={aiProvider}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAiProvider(val);
+                  sessionStorage.setItem("research-ai-provider", val);
+                }}
+              >
+                <option value="auto">Auto-detect (Server / Key prefix)</option>
+                <option value="openrouter">Qwen 2.5 72B (OpenRouter)</option>
+                <option value="huggingface">Qwen 2.5 72B (Hugging Face)</option>
+                <option value="dashscope">Qwen Plus (Alibaba DashScope)</option>
+                <option value="together">Qwen 2.5 72B (Together AI)</option>
+                <option value="groq">Qwen3 32B (Groq)</option>
+                <option value="gemini">Gemini 2.5 Flash (Google)</option>
+                <option value="openai">GPT-4o Mini (OpenAI)</option>
+              </select>
+            </label>
+            <label style={{ marginTop: 8 }}>
+              API key (optional for this session)
               <input
                 type="password"
                 value={aiKey}
@@ -4722,7 +4772,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                   if (val.trim()) sessionStorage.setItem("research-ai-key", val.trim());
                   else sessionStorage.removeItem("research-ai-key");
                 }}
-                placeholder="AIza… or sk-… (uses server AI or local parser if blank)"
+                placeholder="hf_…, sk-or-…, AIza…, gsk_…, or sk-… (uses server AI or local parser if blank)"
               />
             </label>
           </details>

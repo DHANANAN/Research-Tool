@@ -664,6 +664,12 @@ export async function demoRequest(path, options = {}) {
       if (!form) throw fail("Questionnaire not found.", 404);
       projectAccess(state, user, form.project_id, true);
       const action = formRoute[2];
+      if (!action && method === "DELETE") {
+        if (form.status !== "draft")
+          throw fail("Only unpublished drafts can be deleted.", 409);
+        state.forms = state.forms.filter((f) => f.id !== form.id);
+        return { ok: true };
+      }
       if (!action && method === "PUT") {
         if (form.status !== "draft")
           throw fail("Published versions are immutable.", 409);
