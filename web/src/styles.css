@@ -7793,3 +7793,242 @@ main {padding-top:24px;}
     order: 2;
   }
 }
+
+/* ── Audio recording, live transcription & saved clips ──────────────────── */
+.audio-studio {
+  margin-top: 20px;
+  padding: 20px;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+.audio-studio-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.audio-studio-head h3 {
+  margin: 4px 0;
+}
+.audio-studio-head p {
+  margin: 0;
+  font-size: 13.5px;
+}
+.audio-lang-select {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 165px;
+  margin-bottom: 0;
+}
+.audio-controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.audio-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-sunken, #f6f9fc);
+  font-size: 13px;
+  font-weight: 600;
+  margin-left: auto;
+}
+.audio-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8aa0b4;
+}
+.audio-dot.live {
+  background: #d14334;
+  box-shadow: 0 0 0 4px #d1433430;
+  animation: audioPulse 1.2s ease-in-out infinite;
+}
+.audio-dot.paused {
+  background: #d19022;
+}
+@keyframes audioPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.7;
+  }
+}
+.audio-meter {
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  background: #7d91a529;
+  overflow: hidden;
+}
+.audio-meter-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #428bca, #3b9d72);
+  transition: width 90ms linear;
+}
+.audio-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.audio-preview-box,
+.audio-transcript-box,
+.audio-saved-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-sunken, #f8fafc);
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.audio-preview-meta,
+.audio-transcript-head,
+.audio-saved-head,
+.audio-saved-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.audio-preview-meta strong,
+.audio-saved-meta strong {
+  font-size: 14px;
+}
+.audio-saved-meta small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.audio-preview-actions,
+.audio-transcript-actions,
+.audio-saved-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.audio-preview-box audio,
+.audio-saved-card audio,
+.question-audio-player audio {
+  width: 100%;
+  max-width: 100%;
+  height: 38px;
+}
+.audio-interim {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.audio-insert-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.audio-insert-row select {
+  flex: 1;
+  min-width: 160px;
+  max-width: 100%;
+}
+.audio-saved-section {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.audio-saved-list {
+  display: grid;
+  gap: 10px;
+}
+.audio-saved-snippet {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  max-height: 110px;
+  overflow-y: auto;
+}
+.question-dictation {
+  margin-top: 8px;
+  display: grid;
+  gap: 8px;
+}
+.question-dictation-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dictation-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #b43c2c;
+  font-weight: 600;
+}
+.audio-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d14334;
+  animation: audioPulse 1.1s ease-in-out infinite;
+}
+.question-audio-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.btn.danger {
+  background: #b93d2f;
+  border-color: #9e3125;
+  color: #fff;
+}
+.btn.danger:hover:not(:disabled) {
+  background: #a43427;
+}
+.btn.small {
+  padding: 6px 11px;
+  font-size: 13px;
+}
+
+[data-theme="dark"] .audio-status-pill,
+[data-theme="dark"] .audio-preview-box,
+[data-theme="dark"] .audio-transcript-box,
+[data-theme="dark"] .audio-saved-card {
+  background: #17222b;
+  border-color: #324454;
+}
+[data-theme="dark"] .dictation-live {
+  color: #f08d7e;
+}
+
+@media (max-width: 760px) {
+  .audio-studio {
+    padding: 14px;
+  }
+  .audio-status-pill {
+    margin-left: 0;
+  }
+  .audio-insert-row select {
+    width: 100%;
+    min-width: 0;
+  }
+}

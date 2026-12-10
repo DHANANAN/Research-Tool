@@ -11,6 +11,7 @@ import GoldenMoment from './GoldenMoment.jsx';
 import ResponseChart from './ResponseChart.jsx';
 import ParticipantGate from './ParticipantGate.jsx';
 import QuestionnaireOverview from './QuestionnaireOverview.jsx';
+import AudioStudio, { QuestionDictation } from './AudioTranscription.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -2697,6 +2698,8 @@ function FormQuestions({
   setAnswer,
   errors = {},
   preview = false,
+  notify,
+  userId,
 }) {
   const [previewAnswers, setPreviewAnswers] = useState({});
   const current = preview ? previewAnswers : answers;
@@ -2776,14 +2779,26 @@ function FormQuestions({
                   ))}
                 </fieldset>
               ) : q.kind === "long_text" ? (
-                <textarea
-                  id={`answer-${q.id}`}
-                  aria-describedby={errors[q.id] ? `error-${q.id}` : undefined}
-                  rows="4"
-                  value={current[q.id] ?? ""}
-                  onChange={(e) => change(q.id, e.target.value)}
-                  placeholder="Record the participant's answer in their own words…"
-                />
+                <>
+                  <textarea
+                    id={`answer-${q.id}`}
+                    aria-describedby={errors[q.id] ? `error-${q.id}` : undefined}
+                    rows="4"
+                    value={current[q.id] ?? ""}
+                    onChange={(e) => change(q.id, e.target.value)}
+                    placeholder="Record the participant's answer in their own words…"
+                  />
+                  {!preview && (
+                    <QuestionDictation
+                      questionId={q.id}
+                      questionLabel={q.label}
+                      value={current[q.id]}
+                      onChange={(val) => change(q.id, val)}
+                      notify={notify}
+                      userId={userId}
+                    />
+                  )}
+                </>
               ) : (
                 <input
                   id={`answer-${q.id}`}
@@ -3211,6 +3226,8 @@ function Collection({
                   answers={answers}
                   setAnswer={setAnswer}
                   errors={errors}
+                  notify={notify}
+                  userId={user.id}
                 />
               )}
               {answers.q_consent === false && (
@@ -3258,6 +3275,13 @@ function Collection({
               </div>
             </div>
           )}
+          <AudioStudio
+            user={user}
+            form={form}
+            answers={answers}
+            setAnswer={setAnswer}
+            notify={notify}
+          />
         </section>
         <aside className="collection-aside">
           <section className="panel field-status">
