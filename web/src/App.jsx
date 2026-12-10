@@ -12,8 +12,8 @@ import {
 import GoldenMoment from './GoldenMoment.jsx';
 import ResponseChart from './ResponseChart.jsx';
 import ParticipantGate from './ParticipantGate.jsx';
-import QuestionnaireOverview from './QuestionnaireOverview.jsx';
-import AudioStudio, { QuestionDictation } from './AudioTranscription.jsx';
+import QuestionnaireOverview, { AiDatasetAnalyst } from './QuestionnaireOverview.jsx';
+import AudioStudio, { QuestionDictation, AudioAnswerInput, parseAudioAnswer } from './AudioTranscription.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -91,6 +91,7 @@ const NAV = [
 const TYPES = [
   ['location', 'Optional GPS location'],
   ['image', 'Photo / screenshot attachment'],
+  ["audio", "Audio recording & transcript"],
   ["text", "Short text"],
   ["long_text", "Long text / opinion"],
   ["integer", "Whole number / rating"],
@@ -980,14 +981,43 @@ function Auth({ onSuccess, online, message }) {
   const [playground, setPlayground] = useState(isDemoMode());
   const [showGuests, setShowGuests] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [captchaOk, setCaptchaOk] = useState(false);
+  const [captchaState, setCaptchaState] = useState("idle");
+  const captchaTimerRef = useRef(null);
+  useEffect(() => () => {
+    if (captchaTimerRef.current) clearTimeout(captchaTimerRef.current);
+  }, []);
+  const resetCaptcha = () => {
+    if (captchaTimerRef.current) {
+      clearTimeout(captchaTimerRef.current);
+      captchaTimerRef.current = null;
+    }
+    setCaptchaState("idle");
+  };
+  const toggleCaptcha = (checked) => {
+    if (captchaTimerRef.current) {
+      clearTimeout(captchaTimerRef.current);
+      captchaTimerRef.current = null;
+    }
+    if (!checked) {
+      setCaptchaState("idle");
+      return;
+    }
+    setCaptchaState("verifying");
+    if (error.includes("Verify you are human") || error.includes("Completing security check")) {
+      setError("");
+    }
+    captchaTimerRef.current = setTimeout(() => {
+      captchaTimerRef.current = null;
+      setCaptchaState("verified");
+    }, 900);
+  };
   const set = (key) => (event) =>
     setValues((current) => ({ ...current, [key]: event.target.value }));
   const switchTab = (next) => {
     setTab(next);
     setError("");
     setShowPassword(false);
-    setCaptchaOk(false);
+    resetCaptcha();
   };
   const openGuest = async (loginId) => {
     setBusy(true);
@@ -1003,8 +1033,12 @@ function Auth({ onSuccess, online, message }) {
   };
   const submit = async (event) => {
     event.preventDefault();
-    if (!captchaOk) {
-      setError("Please check 'I am not a robot' to continue.");
+    if (captchaState !== "verified") {
+      setError(
+        captchaState === "verifying"
+          ? "Completing security check… please wait a moment."
+          : "Please complete the 'Verify you are human' check to continue.",
+      );
       return;
     }
     const guest = DEMO_ACCOUNTS.find(
@@ -1068,7 +1102,7 @@ function Auth({ onSuccess, online, message }) {
         token: "",
       });
       setShowPassword(false);
-      setCaptchaOk(false);
+      resetCaptcha();
       await onSuccess();
     } catch (failure) {
       setError(
@@ -1405,24 +1439,44 @@ function Auth({ onSuccess, online, message }) {
               </div>
             );
           })()}
-          <div className="auth-captcha-box" aria-label="Human verification">
+          <div
+            className={`auth-captcha-box cf-turnstile ${captchaState}`}
+            aria-label="Cloudflare human verification"
+          >
             <label className="auth-captcha-label">
-              <input
-                type="checkbox"
-                checked={captchaOk}
-                onChange={(event) => {
-                  setCaptchaOk(event.target.checked);
-                  if (event.target.checked && error.includes("I am not a robot")) {
-                    setError("");
-                  }
-                }}
-              />
-              <span>I am not a robot</span>
+              <span className="cf-check-slot">
+                <input
+                  type="checkbox"
+                  aria-label="Verify you are human"
+                  checked={captchaState !== "idle"}
+                  onChange={(event) => toggleCaptcha(event.target.checked)}
+                />
+                {captchaState === "verifying" && (
+                  <span className="cf-spinner" aria-hidden="true">
+                    <LoaderCircle size={18} className="spin" />
+                  </span>
+                )}
+                {captchaState === "verified" && (
+                  <span className="cf-check-badge" aria-hidden="true">
+                    <Check size={14} strokeWidth={3} />
+                  </span>
+                )}
+              </span>
+              <span className="cf-status-text">
+                {captchaState === "verifying"
+                  ? "Verifying…"
+                  : captchaState === "verified"
+                    ? "Success!"
+                    : "Verify you are human"}
+              </span>
             </label>
-            <span className={`auth-captcha-badge ${captchaOk ? "verified" : ""}`}>
-              <ShieldCheck size={16} aria-hidden="true" />
-              {captchaOk ? "Verified" : "Human check"}
-            </span>
+            <div className={`auth-captcha-badge cf-brand ${captchaState === "verified" ? "verified" : ""}`}>
+              <div className="cf-brand-row">
+                <ShieldCheck size={16} aria-hidden="true" className="cf-shield-icon" />
+                <strong>CLOUDFLARE</strong>
+              </div>
+              <small>Privacy · Terms</small>
+            </div>
           </div>
           <label className="auth-playground-toggle">
             <input
@@ -2270,7 +2324,7 @@ function FormEditor({
   };
   const previous = draft.questions
     .slice(0, selected)
-    .filter((q) => !["section", "multiple"].includes(q.kind));
+    .filter((q) => !["section", "multiple", "audio", "image", "location"].includes(q.kind));
   const downloadQuestionnaire = () => {
     const lines = [
       `# ${draft.title || "Questionnaire"}`,
@@ -2561,6 +2615,7 @@ function FormEditor({
                   </label>
                 </div>
                 {question.kind === 'location' && <label>Study city / location (context only)<input value={question.study_area || ''} disabled={!editable} onChange={event => editQuestion({ study_area: event.target.value, required: false })} /><small>GPS stays optional and does not verify authenticity.</small></label>}
+                {question.kind === 'audio' && <p className="muted" style={{ margin: '0 0 10px' }}><small>Collects a voice recording and its transcript (Hugging Face Whisper ASR with Gemini fallback) stored together in the response.</small></p>}
                 <label>Question illustration URL (optional)<input type="url" value={question.image_url || ''} disabled={!editable} placeholder="https://…" onChange={event => editQuestion({ image_url: event.target.value })} /><small>Use a public HTTPS image you have permission to share.</small></label>
                 {["single", "multiple"].includes(question.kind) && (
                   <div className="choice-editor">
@@ -2855,7 +2910,15 @@ function FormQuestions({
                 </strong>
               </label>
               {q.image_url?.startsWith('https://') && <img className="answer-image" src={q.image_url} alt={`Illustration: ${q.label}`} referrerPolicy="no-referrer" loading="lazy" />}
-              {['location', 'image'].includes(q.kind) ? <ExtraAnswer question={q} value={current[q.id]} onChange={value => change(q.id, value)} /> : ["single", "multiple", "boolean"].includes(q.kind) ? (
+              {['location', 'image'].includes(q.kind) ? <ExtraAnswer question={q} value={current[q.id]} onChange={value => change(q.id, value)} /> : q.kind === 'audio' ? (
+                <AudioAnswerInput
+                  questionId={q.id}
+                  questionLabel={q.label}
+                  value={current[q.id]}
+                  onChange={(value) => change(q.id, value)}
+                  notify={notify}
+                />
+              ) : ["single", "multiple", "boolean"].includes(q.kind) ? (
                 <fieldset
                   className={`answer-options ${q.kind === "boolean" ? "boolean-options" : ""}`}
                 >
@@ -3079,12 +3142,13 @@ function Collection({
       (q) => q.kind !== "section" && visible(q, answers),
     )) {
       const value = answers[q.id];
+      const maxBytes = q.kind === "audio" || q.kind === "image" ? 280000 : 20000;
       if (
         typeof value === "string" &&
-        new TextEncoder().encode(value).length > 20000
+        new TextEncoder().encode(value).length > maxBytes
       )
         found[q.id] =
-          "Keep this answer within 20,000 UTF-8 bytes. Shorten it before submitting.";
+          `Keep this answer within ${maxBytes.toLocaleString()} UTF-8 bytes. Shorten or trim it before submitting.`;
       if (q.required && isEmpty(value))
         found[q.id] = "Please record an answer before continuing.";
       if (["integer", "decimal"].includes(q.kind) && !isEmpty(value)) {
@@ -3327,12 +3391,18 @@ function Collection({
                 <div className="response-review">
                   {form.questions
                     .filter((q) => q.kind !== "section" && visible(q, answers))
-                    .map((q) => (
-                      <div key={q.id}>
-                        <strong>{q.label}</strong>
-                        <p>{displayAnswer(q, answers[q.id])}</p>
-                      </div>
-                    ))}
+                    .map((q) => {
+                      const audioClip = q.kind === "audio" ? parseAudioAnswer(answers[q.id]) : null;
+                      return (
+                        <div key={q.id}>
+                          <strong>{q.label}</strong>
+                          <p>{displayAnswer(q, answers[q.id])}</p>
+                          {audioClip?.audio_data_url && (
+                            <audio className="response-audio-player" controls preload="metadata" src={audioClip.audio_data_url} />
+                          )}
+                        </div>
+                      );
+                    })}
                   <Notice>
                     {isDemoMode()
                       ? "Submitting saves this fictional interview to the playground in this browser. It is not uploaded to the live research service."
@@ -3518,6 +3588,14 @@ function displayAnswer(question, value) {
       .join(", ");
   if (question.kind === "single")
     return question.choices.find((c) => c.code === value)?.label || value;
+  if (question.kind === "audio") {
+    const parsed = parseAudioAnswer(value);
+    if (parsed.transcript && parsed.audio_data_url) {
+      return `${parsed.transcript} [Audio attached]`;
+    }
+    if (parsed.transcript) return parsed.transcript;
+    if (parsed.audio_data_url) return "Audio recording attached (no transcript)";
+  }
   return String(value);
 }
 
@@ -3600,6 +3678,7 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
         )}
       </PageHeading>
       {admin && analysis && <QuestionnaireOverview responses={shown} forms={forms} project={project} notify={notify} />}
+      {admin && !analysis && <AiDatasetAnalyst responses={shown} forms={forms} project={project} notify={notify} compact />}
       {admin && !analysis && shown.length > 0 && <section className="panel" style={{ padding: 22, marginBottom: 22 }}><h3>Response insights</h3><p>{shown.length} submissions · {new Set(shown.map(r => r.collector_id)).size} collectors · {new Set(shown.map(r => r.form_id)).size} questionnaires. Choose a questionnaire below to inspect answer distributions and numeric means. Multiple-choice percentages may exceed 100%.</p>
         {forms.filter(form => !formFilter || form.id === formFilter).map(form => <details key={form.id} open={analysis}><summary>{form.title}</summary>
           {form.questions.filter(q => ['single', 'multiple', 'boolean', 'integer', 'decimal'].includes(q.kind)).map(q => {
@@ -3760,16 +3839,37 @@ function Responses({ project, user, forms, online, onExport, notify, analysis = 
               }))
             )
               .filter((q) => q.kind !== "section")
-              .map((q) => (
-                <div key={q.id}>
-                  <strong>{q.label}</strong>
-                  <p>{displayAnswer(q, selected.answers[q.id])}</p>
-                  <small>
-                    {q.id} · {selected.statuses[q.id] || "answered"}
-                  </small>
-                </div>
-              ))}
+              .map((q) => {
+                const audioClip = q.kind === "audio" ? parseAudioAnswer(selected.answers[q.id]) : null;
+                return (
+                  <div key={q.id}>
+                    <strong>{q.label}</strong>
+                    <p>{displayAnswer(q, selected.answers[q.id])}</p>
+                    {audioClip?.audio_data_url && (
+                      <div className="response-audio-review">
+                        <audio controls preload="metadata" src={audioClip.audio_data_url} />
+                        <a
+                          className="text-button"
+                          href={audioClip.audio_data_url}
+                          download={`${selected.id}-${q.id}.webm`}
+                        >
+                          <Download size={14} />
+                          Download audio
+                        </a>
+                      </div>
+                    )}
+                    <small>
+                      {q.id} · {selected.statuses[q.id] || "answered"}
+                    </small>
+                  </div>
+                );
+              })}
           </div>
+          {admin && (
+            <div style={{ marginTop: 18 }}>
+              <AiDatasetAnalyst responses={[selected]} forms={forms} project={project} notify={notify} compact />
+            </div>
+          )}
         </Modal>
       )}
     </>

@@ -111,10 +111,15 @@ try {
     reviewed: true,
   };
   await assertSucceeds(setDoc(doc(a, "forms", "f"), f));
+  await assertSucceeds(
+    setDoc(doc(a, "forms", "f_del"), { ...f, id: "f_del" }),
+  );
+  await assertSucceeds(deleteDoc(doc(a, "forms", "f_del")));
   await assertFails(getDoc(doc(s, "forms", "f")));
   await assertSucceeds(
     updateDoc(doc(a, "forms", "f"), { status: "published" }),
   );
+  await assertFails(deleteDoc(doc(a, "forms", "f")));
   await assertSucceeds(
     getDocs(
       query(

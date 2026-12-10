@@ -37,6 +37,7 @@ pub fn schema(questions: &[Question]) -> Result<(), String> {
             "boolean",
             "date",
             "section",
+            "audio",
         ]
         .contains(&q.kind.as_str())
         {
@@ -84,6 +85,7 @@ pub fn schema(questions: &[Question]) -> Result<(), String> {
                 .ok_or_else(|| format!("{} condition must reference an earlier question.", q.id))?;
             if ancestor.kind == "multiple"
                 || ancestor.kind == "section"
+                || ancestor.kind == "audio"
                 || cond.equals.is_null()
                 || cond.equals.is_array()
                 || cond.equals.is_object()
@@ -103,6 +105,26 @@ fn valid_value(q: &Question, v: &Value) -> Result<(), String> {
     match q.kind.as_str() {
         "text" | "long_text" => {
             if !v.is_string() || v.as_str().unwrap_or("").len() > 20000 {
+                return Err(invalid());
+            }
+        }
+        "audio" => {
+            let raw = v.as_str().ok_or_else(invalid)?;
+            if raw.len() > 280_000 {
+                return Err(format!("'{}' audio recording is too large.", q.label));
+            }
+            let parsed: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+            let obj = parsed.as_object().ok_or_else(invalid)?;
+            let transcript = obj
+                .get("transcript")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim();
+            let audio_url = obj
+                .get("audio_data_url")
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            if transcript.is_empty() && !audio_url.starts_with("data:audio/") {
                 return Err(invalid());
             }
         }

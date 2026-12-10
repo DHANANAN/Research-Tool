@@ -114,6 +114,402 @@ function speechErrorMessage(code) {
   }
 }
 
+const MAX_AUDIO_DATA_URL_LEN = 265000;
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Could not encode audio recording."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function createCompactRecorder(stream, mimeType) {
+  try {
+    return mimeType
+      ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 16000 })
+      : new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
+  } catch {
+    return mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+  }
+}
+
+export function parseAudioAnswer(value) {
+  if (!value) {
+    return { transcript: "", audio_data_url: "", mime_type: "", duration_sec: 0 };
+  }
+  if (typeof value === "object") {
+    return {
+      transcript: String(value.transcript || ""),
+      audio_data_url: String(value.audio_data_url || ""),
+      mime_type: String(value.mime_type || ""),
+      duration_sec: Number(value.duration_sec || 0),
+    };
+  }
+  const str = String(value);
+  if (str.trim().startsWith("{")) {
+    try {
+      const obj = JSON.parse(str);
+      if (obj && typeof obj === "object") {
+        return {
+          transcript: String(obj.transcript || ""),
+          audio_data_url: String(obj.audio_data_url || ""),
+          mime_type: String(obj.mime_type || ""),
+          duration_sec: Number(obj.duration_sec || 0),
+        };
+      }
+    } catch {}
+  }
+  return { transcript: str, audio_data_url: "", mime_type: "", duration_sec: 0 };
+}
+
+export function serializeAudioAnswer(obj) {
+  const transcript = String(obj?.transcript || "").trim();
+  const audio_data_url = String(obj?.audio_data_url || "");
+  if (!transcript && !audio_data_url) return "";
+  return JSON.stringify({
+    transcript,
+    audio_data_url,
+    mime_type: String(obj?.mime_type || ""),
+    duration_sec: Math.max(0, Math.round(Number(obj?.duration_sec || 0))),
+  });
+}
+
+export function AudioAnswerInput({
+  questionId,
+  questionLabel,
+  value,
+  onChange,
+  notify,
+  disabled,
+}) {
+  const parsed = parseAudioAnswer(value);
+  const latestRef = useRef(parsed);
+  latestRef.current = parsed;
+
+  const [recording, setRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [interim, setInterim] = useState("");
+  const [speechNote, setSpeechNote] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+
+  const mediaRecRef = useRef(null);
+  const streamRef = useRef(null);
+  const recogRef = useRef(null);
+  const chunksRef = useRef([]);
+  const activeRef = useRef(false);
+  const timerRef = useRef(null);
+  const secondsRef = useRef(0);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      activeRef.current = false;
+      clearInterval(timerRef.current);
+      try {
+        recogRef.current?.stop();
+      } catch {}
+      try {
+        if (mediaRecRef.current?.state !== "inactive") {
+          mediaRecRef.current?.stop();
+        }
+      } catch {}
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const commit = (patch) => {
+    const next = { ...latestRef.current, ...patch };
+    latestRef.current = next;
+    onChange(serializeAudioAnswer(next));
+  };
+
+  const transcribeBlob = async (blob, showToast = false) => {
+    if (!blob || !navigator.onLine) return;
+    setAiBusy(true);
+    try {
+      const res = await transcribeAudioWithAI(blob, "en-IN");
+      if (res?.transcript) {
+        commit({ transcript: res.transcript });
+        if (showToast) notify?.(`Transcribed cleanly with ${res.model}.`);
+      }
+    } catch (e) {
+      if (showToast) {
+        notify?.(
+          e?.message ||
+            "Cloud transcription unavailable; audio is safely stored and you can edit the transcript.",
+          true,
+        );
+      }
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const stopRecording = () => {
+    activeRef.current = false;
+    setRecording(false);
+    setInterim("");
+    clearInterval(timerRef.current);
+    try {
+      recogRef.current?.stop();
+    } catch {}
+    recogRef.current = null;
+    try {
+      if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+        mediaRecRef.current.stop();
+      }
+    } catch {}
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  };
+
+  const startRecording = async () => {
+    if (disabled) return;
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      notify?.("Microphone capture is not supported in this browser.", true);
+      return;
+    }
+    setSpeechNote("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      secondsRef.current = 0;
+      setSeconds(0);
+      activeRef.current = true;
+
+      const mimeType = pickAudioMimeType();
+      const recorder = createCompactRecorder(stream, mimeType);
+      mediaRecRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      recorder.onstop = async () => {
+        const finalMime = (recorder.mimeType || mimeType || "audio/webm").split(";")[0];
+        const blob = new Blob(chunksRef.current, { type: finalMime });
+        if (blob.size > 0) {
+          try {
+            const dataUrl = await blobToDataUrl(blob);
+            if (dataUrl.length > MAX_AUDIO_DATA_URL_LEN) {
+              notify?.(
+                "Audio exceeded ~190 KB limit for storage; keep voice answers under ~90 seconds.",
+                true,
+              );
+              return;
+            }
+            commit({
+              audio_data_url: dataUrl,
+              mime_type: finalMime,
+              duration_sec: secondsRef.current,
+            });
+            if (!latestRef.current.transcript.trim()) {
+              transcribeBlob(blob, false);
+            }
+          } catch (err) {
+            notify?.(err?.message || "Could not save audio clip.", true);
+          }
+        }
+      };
+
+      recorder.start(500);
+      setRecording(true);
+      timerRef.current = setInterval(() => {
+        secondsRef.current += 1;
+        setSeconds(secondsRef.current);
+        if (secondsRef.current >= 90) {
+          stopRecording();
+        }
+      }, 1000);
+
+      const SpeechCtor = getSpeechRecognitionCtor();
+      if (SpeechCtor) {
+        const runRecognition = () => {
+          if (!activeRef.current) return;
+          const recog = new SpeechCtor();
+          recog.continuous = true;
+          recog.interimResults = true;
+          recog.lang = "en-IN";
+          recog.onresult = (event) => {
+            let finalAdded = "";
+            let interimText = "";
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              const res = event.results[i];
+              const chunk = res[0]?.transcript || "";
+              if (res.isFinal) finalAdded += chunk;
+              else interimText += chunk;
+            }
+            if (finalAdded.trim()) {
+              const prev = latestRef.current.transcript.trim();
+              commit({
+                transcript: prev ? `${prev} ${finalAdded.trim()}` : finalAdded.trim(),
+              });
+            }
+            setInterim(interimText.trim());
+          };
+          recog.onerror = (ev) => {
+            const msg = speechErrorMessage(ev.error);
+            if (msg) setSpeechNote(msg);
+          };
+          recog.onend = () => {
+            if (activeRef.current) setTimeout(runRecognition, 250);
+          };
+          recogRef.current = recog;
+          try {
+            recog.start();
+          } catch {}
+        };
+        runRecognition();
+      } else {
+        setSpeechNote("Live browser dictation unavailable; audio saves cleanly and can be transcribed via AI or edited.");
+      }
+    } catch (err) {
+      activeRef.current = false;
+      setRecording(false);
+      notify?.(
+        err?.name === "NotAllowedError"
+          ? "Allow microphone access to record an audio answer."
+          : err?.message || "Could not access microphone.",
+        true,
+      );
+    }
+  };
+
+  const handleUpload = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const dataUrl = await blobToDataUrl(file);
+      if (dataUrl.length > MAX_AUDIO_DATA_URL_LEN) {
+        throw new Error("Choose a compressed audio clip smaller than ~190 KB.");
+      }
+      commit({
+        audio_data_url: dataUrl,
+        mime_type: (file.type || "audio/webm").split(";")[0],
+        duration_sec: 0,
+      });
+      await transcribeBlob(file, true);
+    } catch (e) {
+      notify?.(e?.message || "Could not attach audio file.", true);
+    }
+  };
+
+  const reTranscribeFromStored = async () => {
+    if (!parsed.audio_data_url) return;
+    try {
+      const blob = await fetch(parsed.audio_data_url).then((r) => r.blob());
+      await transcribeBlob(blob, true);
+    } catch (e) {
+      notify?.(e?.message || "Could not read stored audio clip.", true);
+    }
+  };
+
+  return (
+    <div className="audio-answer-card">
+      <div className="question-dictation-bar">
+        {!recording ? (
+          <button
+            type="button"
+            className="btn secondary small"
+            disabled={disabled}
+            onClick={startRecording}
+          >
+            <Mic size={14} />
+            {parsed.audio_data_url ? "Re-record audio" : "Record & transcribe"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn danger small"
+            onClick={stopRecording}
+          >
+            <Square size={14} />
+            Stop ({formatDuration(seconds)})
+          </button>
+        )}
+        <button
+          type="button"
+          className="text-button"
+          disabled={disabled || recording}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload size={14} />
+          Upload audio
+        </button>
+        <input
+          ref={fileInputRef}
+          hidden
+          type="file"
+          accept="audio/*"
+          aria-label={`Upload audio for ${questionLabel}`}
+          onChange={handleUpload}
+        />
+        {parsed.audio_data_url && !recording && (
+          <>
+            <button
+              type="button"
+              className="text-button"
+              disabled={disabled || aiBusy}
+              onClick={reTranscribeFromStored}
+            >
+              {aiBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+              {aiBusy ? "Transcribing…" : "Transcribe with AI"}
+            </button>
+            <a
+              className="text-button"
+              href={parsed.audio_data_url}
+              download={`${safeSlug(questionLabel)}.${extForMime(parsed.mime_type)}`}
+            >
+              <Download size={14} />
+              Save audio{parsed.duration_sec ? ` (${formatDuration(parsed.duration_sec)})` : ""}
+            </a>
+          </>
+        )}
+        {recording && (
+          <span className="dictation-live">
+            <span className="audio-pulse" />
+            Recording…{interim ? ` “${interim}”` : ""}
+          </span>
+        )}
+      </div>
+
+      {speechNote && <small className="muted">{speechNote}</small>}
+
+      {parsed.audio_data_url && (
+        <div className="question-audio-player">
+          <audio controls src={parsed.audio_data_url} preload="metadata" />
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Remove stored audio"
+            title="Remove stored audio"
+            disabled={disabled}
+            onClick={() => commit({ audio_data_url: "", mime_type: "", duration_sec: 0 })}
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      )}
+
+      <textarea
+        id={`answer-${questionId}`}
+        aria-label={`${questionLabel} transcript`}
+        rows="3"
+        disabled={disabled}
+        value={parsed.transcript}
+        onChange={(e) => commit({ transcript: e.target.value })}
+        placeholder="Transcript appears here automatically and can be edited. Both audio and text are saved with the response…"
+      />
+    </div>
+  );
+}
+
 export function QuestionDictation({
   questionId,
   questionLabel,
@@ -194,9 +590,7 @@ export function QuestionDictation({
       baseValueRef.current = String(value || "").trim();
 
       const mimeType = pickAudioMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const recorder = createCompactRecorder(stream, mimeType);
       mediaRecRef.current = recorder;
 
       recorder.ondataavailable = (e) => {
@@ -608,9 +1002,7 @@ export default function AudioStudio({
       setStatus("recording");
 
       const mimeType = pickAudioMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const recorder = createCompactRecorder(stream, mimeType);
       mediaRecRef.current = recorder;
 
       recorder.ondataavailable = (e) => {

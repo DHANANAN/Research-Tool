@@ -62,6 +62,7 @@ service cloud.firestore {
       && (request.resource.data.status == 'draft' || (request.resource.data.reviewed == true && request.resource.data.questions.size() > 0)))
      || (resource.data.status == 'published' && request.resource.data.status == 'closed'
       && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])));
+   allow delete: if admin(resource.data.org_id) && resource.data.status == 'draft';
   }
   match /publicForms/{fid} {
    allow get: if get(/databases/$(database)/documents/forms/$(fid)).data.status == 'published';

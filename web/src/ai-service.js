@@ -100,9 +100,19 @@ export function buildDatasetDigest(project, forms, responses) {
           }));
         } else {
           item.sample_verbatim = values
-            .filter((v) => typeof v === "string" && v.trim())
+            .map((v) => {
+              if (typeof v !== "string" || !v.trim()) return "";
+              if (q.kind === "audio" && v.trim().startsWith("{")) {
+                try {
+                  const parsed = JSON.parse(v);
+                  return String(parsed?.transcript || "[Audio recorded]").trim();
+                } catch {}
+              }
+              return v.trim();
+            })
+            .filter(Boolean)
             .slice(0, 20)
-            .map((v) => v.trim().slice(0, 240));
+            .map((v) => v.slice(0, 240));
         }
         return item;
       });

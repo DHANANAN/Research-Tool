@@ -8,6 +8,30 @@ fn string(sheet: &mut Worksheet, row: u32, col: u16, value: &str) -> Result<(), 
     Ok(())
 }
 
+fn audio_cell_text(value: &Value) -> String {
+    if let Some(raw) = value.as_str()
+        && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+        && let Some(obj) = parsed.as_object()
+    {
+        let transcript = obj
+            .get("transcript")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        let has_audio = obj
+            .get("audio_data_url")
+            .and_then(|x| x.as_str())
+            .is_some_and(|s| s.starts_with("data:audio/"));
+        return match (transcript.is_empty(), has_audio) {
+            (false, true) => format!("{transcript} [Audio attached]"),
+            (false, false) => transcript.to_owned(),
+            (true, true) => "[Audio recorded]".to_owned(),
+            (true, false) => String::new(),
+        };
+    }
+    value.as_str().unwrap_or("").to_owned()
+}
+
 fn answer_cell(sheet: &mut Worksheet, row: u32, col: u16, value: &Value) -> Result<(), XlsxError> {
     match value {
         Value::Null => {}
@@ -161,7 +185,11 @@ fn build(
                     }
                 } else {
                     if status == "answered" {
-                        answer_cell(sheet, row, column, answer)?;
+                        if question.kind == "audio" {
+                            string(sheet, row, column, &audio_cell_text(answer))?;
+                        } else {
+                            answer_cell(sheet, row, column, answer)?;
+                        }
                     }
                     column += 1;
                 }

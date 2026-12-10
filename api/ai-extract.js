@@ -76,7 +76,7 @@ function resolveCredentials(env, userKey) {
   const gatewayEnv = String(env.AI_GATEWAY_API_KEY || "").trim();
   const geminiEnv = String(env.GEMINI_API_KEY || env.GOOGLE_API_KEY || "").trim();
 
-  if (manual) {
+  if (manual && !manual.startsWith("hf_")) {
     if (manual.startsWith("AIza") || manual.startsWith("AQ.")) {
       return { mode: "gemini_direct", key: manual };
     }
@@ -89,6 +89,47 @@ function resolveCredentials(env, userKey) {
     return { mode: "gemini_direct", key: geminiEnv };
   }
   return null;
+}
+
+const HF_ASR_MODELS = [
+  "openai/whisper-large-v3-turbo",
+  "openai/whisper-large-v3",
+];
+
+async function callHuggingFaceWhisper(hfKey, audioBase64, mimeType) {
+  const bytes = Buffer.from(audioBase64, "base64");
+  const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+  let lastErr = "Hugging Face Whisper unavailable";
+  for (const model of HF_ASR_MODELS) {
+    try {
+      const resp = await fetch(
+        `https://router.huggingface.co/hf-inference/models/${model}`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${hfKey}`,
+            "Content-Type": cleanMime,
+          },
+          body: bytes,
+          signal: AbortSignal.timeout(22000),
+        },
+      );
+      if (!resp.ok) {
+        const msg = await resp.text().catch(() => "");
+        lastErr = `${model} (${resp.status})${msg ? `: ${msg.slice(0, 120)}` : ""}`;
+        continue;
+      }
+      const data = await resp.json();
+      const txt = String(
+        data?.text || (Array.isArray(data) ? data[0]?.text : "") || "",
+      ).trim();
+      if (txt) return { transcript: txt, modelUsed: model };
+      lastErr = `Empty transcription from ${model}`;
+    } catch (e) {
+      lastErr = e?.message || String(e);
+    }
+  }
+  throw new Error(lastErr);
 }
 
 function parseJsonClean(raw) {
@@ -535,6 +576,86 @@ module.exports = async function handler(request, response) {
   }
 
   const creds = resolveCredentials(process.env, apiKey);
+
+  if (task === "transcribe") {
+    const audioBase64 = String(body?.audioBase64 || "").trim();
+    const mimeType = String(body?.mimeType || "audio/webm").trim();
+    const language = String(body?.language || "en-IN").trim();
+    if (!audioBase64) {
+      response.statusCode = 400;
+      response.end(JSON.stringify({ error: "No audio data provided." }));
+      return;
+    }
+
+    const hfKey =
+      (apiKey.startsWith("hf_") ? apiKey : "") ||
+      String(process.env.HF_TOKEN || process.env.HUGGINGFACE_API_KEY || "").trim();
+    let hfError = "";
+    if (hfKey) {
+      try {
+        const hfRes = await callHuggingFaceWhisper(hfKey, audioBase64, mimeType);
+        response.statusCode = 200;
+        response.end(
+          JSON.stringify({
+            available: true,
+            provider: "huggingface",
+            model: hfRes.modelUsed,
+            transcript: hfRes.transcript,
+          }),
+        );
+        return;
+      } catch (e) {
+        hfError = e?.message || "hf_failed";
+      }
+    }
+
+    if (!creds) {
+      response.statusCode = 200;
+      response.end(
+        JSON.stringify({
+          available: false,
+          reason: hfError || "no_ai_key",
+        }),
+      );
+      return;
+    }
+
+    try {
+      const promptText = `Transcribe the spoken speech in this interview audio verbatim (language hint: ${language}). Output ONLY clean punctuated transcript text with no markdown headers or commentary.`;
+      const { result, modelUsed } = await runLockedGemini(creds, {
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: promptText },
+              { type: "file", data: audioBase64, mediaType: mimeType },
+            ],
+          },
+        ],
+        expectJson: false,
+      });
+      response.statusCode = 200;
+      response.end(
+        JSON.stringify({
+          available: true,
+          provider: "gemini-2.5-flash-lite",
+          model: modelUsed,
+          transcript: result,
+        }),
+      );
+      return;
+    } catch (err) {
+      response.statusCode = 200;
+      response.end(
+        JSON.stringify({
+          available: false,
+          reason: err?.message || hfError || "ai_failed",
+        }),
+      );
+      return;
+    }
+  }
+
   if (!creds) {
     response.statusCode = 200;
     response.end(JSON.stringify({ available: false, reason: "no_ai_key" }));
@@ -589,40 +710,6 @@ module.exports = async function handler(request, response) {
           provider: "gemini-2.5-flash-lite",
           model: modelUsed,
           answer: result,
-        }),
-      );
-      return;
-    }
-
-    if (task === "transcribe") {
-      const audioBase64 = String(body?.audioBase64 || "").trim();
-      const mimeType = String(body?.mimeType || "audio/webm").trim();
-      const language = String(body?.language || "en-IN").trim();
-      if (!audioBase64) {
-        response.statusCode = 400;
-        response.end(JSON.stringify({ error: "No audio data provided." }));
-        return;
-      }
-      const promptText = `Transcribe the spoken speech in this interview audio verbatim (language hint: ${language}). Output ONLY clean punctuated transcript text with no markdown headers or commentary.`;
-      const { result, modelUsed } = await runLockedGemini(creds, {
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: promptText },
-              { type: "file", data: audioBase64, mediaType: mimeType },
-            ],
-          },
-        ],
-        expectJson: false,
-      });
-      response.statusCode = 200;
-      response.end(
-        JSON.stringify({
-          available: true,
-          provider: "gemini-2.5-flash-lite",
-          model: modelUsed,
-          transcript: result,
         }),
       );
       return;

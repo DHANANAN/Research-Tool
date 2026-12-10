@@ -266,6 +266,7 @@ export function checkSchema(questions) {
         "section",
         "location",
         "image",
+        "audio",
       ].includes(q.kind)
     )
       throw fail("Unsupported question type.");
@@ -340,6 +341,20 @@ export function validatedAnswers(form, input) {
       valid =
         typeof value === "string" &&
         new TextEncoder().encode(value).length <= 20000;
+    if (q.kind === "audio") {
+      try {
+        if (typeof value !== "string" || new TextEncoder().encode(value).length > 280000) {
+          valid = false;
+        } else {
+          const parsed = JSON.parse(value);
+          const hasText = typeof parsed?.transcript === "string" && parsed.transcript.trim().length > 0;
+          const hasAudio = typeof parsed?.audio_data_url === "string" && /^data:audio\/[a-z0-9.+_-]+;base64,/i.test(parsed.audio_data_url);
+          valid = Boolean(hasText || hasAudio);
+        }
+      } catch {
+        valid = false;
+      }
+    }
     if (q.kind === "date")
       valid =
         typeof value === "string" &&
@@ -912,6 +927,15 @@ export async function workbookFromSnapshot(snapshot) {
           );
         } else if (q.kind === "boolean") {
           row.push(value ? "Yes" : "No");
+        } else if (q.kind === "audio") {
+          try {
+            const parsed = typeof value === "string" ? JSON.parse(value) : value;
+            const tr = String(parsed?.transcript || "").trim();
+            const hasClip = Boolean(parsed?.audio_data_url);
+            row.push(tr ? (hasClip ? `${tr} [Audio attached]` : tr) : hasClip ? "[Audio recorded]" : "");
+          } catch {
+            row.push(String(value || ""));
+          }
         } else {
           row.push(value);
         }
