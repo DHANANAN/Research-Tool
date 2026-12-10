@@ -14,9 +14,7 @@ import {
   askDatasetWithAI,
   buildDatasetDigest,
   getSavedAiKey,
-  getSavedAiProvider,
   setSavedAiKey,
-  setSavedAiProvider,
 } from './ai-service.js';
 
 export default function QuestionnaireOverview({responses,forms,project,notify}) {
@@ -28,7 +26,6 @@ export default function QuestionnaireOverview({responses,forms,project,notify}) 
  const [askBusy, setAskBusy] = useState(false);
  const [qaHistory, setQaHistory] = useState([]);
  const [aiKey, setAiKey] = useState(() => getSavedAiKey());
- const [aiProvider, setAiProvider] = useState(() => getSavedAiProvider());
 
  const digest = useMemo(() => buildDatasetDigest(project, forms, responses), [project, forms, responses]);
 
@@ -36,9 +33,9 @@ export default function QuestionnaireOverview({responses,forms,project,notify}) 
   setAiBusy(true);
   setAiError('');
   try {
-   const res = await analyzeDatasetWithAI(digest, { apiKey: aiKey, provider: aiProvider });
+   const res = await analyzeDatasetWithAI(digest, { apiKey: aiKey });
    setAiReport(res.analysis);
-   setAiModel(res.model || 'AI');
+   setAiModel(res.model || 'google/gemini-2.5-flash-lite');
   } catch (e) {
    setAiError(e?.message || 'AI analysis could not be completed.');
   } finally {
@@ -52,7 +49,7 @@ export default function QuestionnaireOverview({responses,forms,project,notify}) 
   setAskBusy(true);
   setAiError('');
   try {
-   const res = await askDatasetWithAI(digest, q, { apiKey: aiKey, provider: aiProvider });
+   const res = await askDatasetWithAI(digest, q, { apiKey: aiKey });
    setQaHistory((prev) => [{ question: q, answer: res.answer, model: res.model }, ...prev]);
    if (!questionOverride) setAskText('');
   } catch (e) {
@@ -167,24 +164,12 @@ export default function QuestionnaireOverview({responses,forms,project,notify}) 
    </div>
 
    <details className="checkpoint-details" style={{marginTop:4}}>
-    <summary>AI key &amp; model settings ({aiKey ? 'API key configured' : 'Using server key or configure here'})</summary>
-    <div className="ai-settings-grid">
+    <summary>AI connection: Locked to Gemini 2.5 Flash-Lite ({aiKey ? 'Local key active' : 'Server key / optional override'})</summary>
+    <div style={{marginTop:8}}>
+     <p className="muted" style={{marginBottom:8}}>Engine locked to low-cost <code>google/gemini-2.5-flash-lite</code> via Vercel AI Gateway. Uses your server environment key automatically.</p>
      <label>
-      Model provider
-      <select value={aiProvider} onChange={(e)=>{setAiProvider(e.target.value);setSavedAiProvider(e.target.value);}}>
-       <option value="auto">Auto-detect (Server / Key prefix)</option>
-       <option value="gemini-hydrogen">Gemini 4 Hydrogen (Google)</option>
-       <option value="gemini-neon">Gemini 4 Neon (Google)</option>
-       <option value="gemini">Gemini Auto (Hydrogen / 3.8 Flash)</option>
-       <option value="openrouter">Qwen 2.5 72B (OpenRouter)</option>
-       <option value="huggingface">Qwen 2.5 72B (Hugging Face)</option>
-       <option value="groq">Qwen3 32B (Groq)</option>
-       <option value="openai">GPT-4o Mini (OpenAI)</option>
-      </select>
-     </label>
-     <label>
-      API key
-      <input type="password" value={aiKey} onChange={(e)=>{setAiKey(e.target.value);setSavedAiKey(e.target.value);}} placeholder="AQ.…, AIza…, hf_…, sk-or-…, gsk_…, or sk-…"/>
+      Optional API key override (browser only)
+      <input type="password" value={aiKey} onChange={(e)=>{setAiKey(e.target.value);setSavedAiKey(e.target.value);}} placeholder="Optional vck_… or Gemini key if server env is unset"/>
      </label>
     </div>
    </details>

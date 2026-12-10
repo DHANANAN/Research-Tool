@@ -5,6 +5,7 @@ import {
   documentSections,
   parseQuestionnaires,
   extractWithAI,
+  fetchGoogleFormOrDoc,
   countWords,
   MAX_IMPORT_WORDS,
 } from "./document-import.js";
@@ -647,8 +648,8 @@ function App() {
             <button
               type="button"
               className="breadcrumb-link"
+              aria-label="Go to Study overview"
               onClick={() => navigate("overview")}
-              title="Go to Study overview"
             >
               Workspace
             </button>
@@ -979,12 +980,14 @@ function Auth({ onSuccess, online, message }) {
   const [playground, setPlayground] = useState(isDemoMode());
   const [showGuests, setShowGuests] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [captchaOk, setCaptchaOk] = useState(false);
   const set = (key) => (event) =>
     setValues((current) => ({ ...current, [key]: event.target.value }));
   const switchTab = (next) => {
     setTab(next);
     setError("");
     setShowPassword(false);
+    setCaptchaOk(false);
   };
   const openGuest = async (loginId) => {
     setBusy(true);
@@ -1000,6 +1003,10 @@ function Auth({ onSuccess, online, message }) {
   };
   const submit = async (event) => {
     event.preventDefault();
+    if (!captchaOk) {
+      setError("Please check 'I am not a robot' to continue.");
+      return;
+    }
     const guest = DEMO_ACCOUNTS.find(
       (account) => account.login_id === values.login_id.trim(),
     );
@@ -1061,6 +1068,7 @@ function Auth({ onSuccess, online, message }) {
         token: "",
       });
       setShowPassword(false);
+      setCaptchaOk(false);
       await onSuccess();
     } catch (failure) {
       setError(
@@ -1397,6 +1405,25 @@ function Auth({ onSuccess, online, message }) {
               </div>
             );
           })()}
+          <div className="auth-captcha-box" aria-label="Human verification">
+            <label className="auth-captcha-label">
+              <input
+                type="checkbox"
+                checked={captchaOk}
+                onChange={(event) => {
+                  setCaptchaOk(event.target.checked);
+                  if (event.target.checked && error.includes("I am not a robot")) {
+                    setError("");
+                  }
+                }}
+              />
+              <span>I am not a robot</span>
+            </label>
+            <span className={`auth-captcha-badge ${captchaOk ? "verified" : ""}`}>
+              <ShieldCheck size={16} aria-hidden="true" />
+              {captchaOk ? "Verified" : "Human check"}
+            </span>
+          </div>
           <label className="auth-playground-toggle">
             <input
               type="checkbox"
@@ -4612,12 +4639,10 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
     [created, setCreated] = useState([]);
   const [mode, setMode] = useState("document"),
     [text, setText] = useState(""),
+    [googleUrl, setGoogleUrl] = useState(""),
     [file, setFile] = useState(null),
     [aiKey, setAiKey] = useState(
       () => localStorage.getItem("research-ai-key") || sessionStorage.getItem("research-ai-key") || "",
-    ),
-    [aiProvider, setAiProvider] = useState(
-      () => localStorage.getItem("research-ai-provider") || sessionStorage.getItem("research-ai-provider") || "auto",
     ),
     [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(null),
@@ -4648,7 +4673,18 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
     try {
       let candidate;
       const skipNetwork = isDemoMode() && !aiKey.trim();
-      if (mode === "document" || (docFile && docFile instanceof File)) {
+      if (mode === "google" && !(docFile && docFile instanceof File)) {
+        const { drafts: candidates, rawText } = await fetchGoogleFormOrDoc(
+          googleUrl,
+          splitSections,
+          { onProgress: setProgress, skipNetwork },
+        );
+        if (rawText) setText(rawText);
+        setBatch(candidates);
+        setSelectedIndexes(candidates.map((_, i) => i));
+        setCreated([]);
+        candidate = candidates[0];
+      } else if (mode === "document" || (docFile && docFile instanceof File)) {
         if (!docFile)
           throw new Error(
             "Choose a PDF, Word (.docx), Markdown (.md), or text (.txt) document.",
@@ -4657,7 +4693,6 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
         setText(extracted);
         const candidates = await extractWithAI(extracted, splitSections, {
           apiKey: aiKey,
-          provider: aiProvider === "auto" ? "" : aiProvider,
           onProgress: setProgress,
           skipNetwork,
         });
@@ -4677,7 +4712,6 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
         }
         const candidates = await extractWithAI(text, splitSections, {
           apiKey: aiKey,
-          provider: aiProvider === "auto" ? "" : aiProvider,
           onProgress: setProgress,
           skipNetwork,
         });
@@ -4698,9 +4732,9 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
     <Modal title="Turn any document into a draft" onClose={onClose} wide>
       <p className="modal-intro">
         Upload PDFs (including scanned pages with automatic OCR), Word (.docx),
-        Markdown (.md), or text files — up to{" "}
-        {MAX_IMPORT_WORDS.toLocaleString()} words. Extracted items remain
-        unpublished until you review them.
+        Markdown (.md), text files, or import directly from a public Google
+        Form or Google Doc — up to {MAX_IMPORT_WORDS.toLocaleString()} words.
+        Extracted items remain unpublished until you review them.
       </p>
       {!result ? (
         <>
@@ -4714,6 +4748,14 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             >
               <FileText size={15} />
               Upload document (PDF, DOCX, MD, TXT)
+            </button>
+            <button
+              className={mode === "google" ? "active" : ""}
+              disabled={busy}
+              onClick={() => setMode("google")}
+            >
+              <Globe2 size={15} />
+              Google Forms / Docs
             </button>
             <button
               className={mode === "text" ? "active" : ""}
@@ -4751,6 +4793,25 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                 }}
               />
             </label>
+          ) : mode === "google" ? (
+            <div className="google-import-box">
+              <label htmlFor="import-google-url">
+                Public Google Form or Google Doc URL
+              </label>
+              <input
+                id="import-google-url"
+                type="url"
+                aria-label="Google Form or Doc link"
+                value={googleUrl}
+                onChange={(e) => setGoogleUrl(e.target.value)}
+                placeholder="https://docs.google.com/forms/d/.../viewform or https://docs.google.com/document/d/..."
+              />
+              <small className="muted">
+                Reuses Google Forms' native structure (`viewform` / `forms.gle`)
+                or extracts Google Docs (`Anyone with the link`) directly into a
+                reviewable offline/XLSX draft.
+              </small>
+            </div>
           ) : (
             <div className="field-block">
               <div className="import-text-head">
@@ -4792,9 +4853,10 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             </div>
           )}
           <Notice>
-            Scattered layouts, blocky tables, and scanned PDFs are structured
-            into candidate questions and choices automatically. Review every
-            word, type, and skip rule before publishing.
+            Scattered layouts, blocky tables, Word lists, Google Forms, and
+            scanned PDFs are structured into candidate questions and choices
+            automatically. Review every word, type, and skip rule before
+            publishing.
           </Notice>
           <label className="check-label">
             <input
@@ -4806,32 +4868,14 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             questionnaire)
           </label>
           <details className="checkpoint-details" style={{ marginTop: 8 }}>
-            <summary>AI extraction settings (Gemini 4 Hydrogen / Neon / Qwen / OpenAI)</summary>
-            <label style={{ marginTop: 8 }}>
-              Model provider
-              <select
-                value={aiProvider}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setAiProvider(val);
-                  localStorage.setItem("research-ai-provider", val);
-                  sessionStorage.setItem("research-ai-provider", val);
-                }}
-              >
-                <option value="auto">Auto-detect (Server / Key prefix)</option>
-                <option value="gemini-hydrogen">Gemini 4 Hydrogen (Google)</option>
-                <option value="gemini-neon">Gemini 4 Neon (Google)</option>
-                <option value="gemini">Gemini Auto (Hydrogen / 3.8 Flash)</option>
-                <option value="openrouter">Qwen 2.5 72B (OpenRouter)</option>
-                <option value="huggingface">Qwen 2.5 72B (Hugging Face)</option>
-                <option value="dashscope">Qwen Plus (Alibaba DashScope)</option>
-                <option value="together">Qwen 2.5 72B (Together AI)</option>
-                <option value="groq">Qwen3 32B (Groq)</option>
-                <option value="openai">GPT-4o Mini (OpenAI)</option>
-              </select>
-            </label>
-            <label style={{ marginTop: 8 }}>
-              API key (optional for this browser)
+            <summary>
+              AI connection: Locked to Gemini 2.5 Flash-Lite ({aiKey ? "Local override active" : "Server key / Vercel AI Gateway"})
+            </summary>
+            <p className="muted" style={{ marginTop: 8, marginBottom: 8 }}>
+              Extraction is locked to low-cost <code>google/gemini-2.5-flash-lite</code> via Vercel AI Gateway.
+            </p>
+            <label>
+              Optional API key override (browser only)
               <input
                 type="password"
                 value={aiKey}
@@ -4846,7 +4890,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                     sessionStorage.removeItem("research-ai-key");
                   }
                 }}
-                placeholder="AQ.…, AIza…, hf_…, sk-or-…, gsk_…, or sk-…"
+                placeholder="Optional vck_… or Gemini key if server env is unset"
               />
             </label>
             {aiKey && (

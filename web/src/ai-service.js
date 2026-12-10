@@ -140,68 +140,54 @@ function cleanJsonText(txt) {
 
 async function callDirectGemini(
   apiKey,
-  provider,
-  { systemPrompt, contents, responseMimeType, modelsOverride },
+  { systemPrompt, contents, responseMimeType },
 ) {
-  const models =
-    modelsOverride ||
-    (provider === "gemini-neon"
-      ? [
-          "gemini-4-neon",
-          "gemini-4-hydrogen",
-          "gemini-3.5-flash-lite",
-          "gemini-3.8-flash",
-        ]
-      : [
-          "gemini-4-hydrogen",
-          "gemini-3.5-flash-lite",
-          "gemini-3.8-flash",
-          "gemini-flash-latest",
-        ]);
+  const models = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
   let lastErr = "Gemini API unavailable";
   for (const model of models) {
-    try {
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            ...(systemPrompt
-              ? { systemInstruction: { parts: [{ text: systemPrompt }] } }
-              : {}),
-            contents,
-            generationConfig: {
-              temperature: 0.15,
-              ...(responseMimeType ? { responseMimeType } : {}),
-              ...(model.startsWith("gemini-4") || model.startsWith("gemini-3")
-                ? { thinkingConfig: { thinkingBudget: 512 } }
-                : {}),
+    const attemptModes = responseMimeType ? [true, false] : [false];
+    for (const withJsonMime of attemptModes) {
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
             },
-          }),
-          signal: AbortSignal.timeout(15000),
-        },
-      );
-      if (!resp.ok) {
-        lastErr = `${model} (${resp.status})`;
-        if ([403, 404, 429, 503].includes(resp.status)) continue;
-        throw new Error(lastErr);
+            body: JSON.stringify({
+              ...(systemPrompt
+                ? { systemInstruction: { parts: [{ text: systemPrompt }] } }
+                : {}),
+              contents,
+              generationConfig: {
+                temperature: 0.15,
+                ...(withJsonMime ? { responseMimeType: "application/json" } : {}),
+              },
+            }),
+            signal: AbortSignal.timeout(18000),
+          },
+        );
+        if (!resp.ok) {
+          lastErr = `${model} (${resp.status})`;
+          if (resp.status === 400 && withJsonMime) continue;
+          if ([400, 403, 404, 429, 503].includes(resp.status)) break;
+          throw new Error(lastErr);
+        }
+        const data = await resp.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const text =
+          parts.find((p) => typeof p?.text === "string" && !p?.thought)?.text ||
+          parts.map((p) => p?.text || "").join("\n");
+        if (!text.trim()) {
+          lastErr = `Empty output from ${model}`;
+          continue;
+        }
+        return { text: text.trim(), model };
+      } catch (e) {
+        lastErr = e?.message || String(e);
       }
-      const data = await resp.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const text =
-        parts.find((p) => typeof p?.text === "string" && !p?.thought)?.text ||
-        parts.map((p) => p?.text || "").join("\n");
-      if (!text.trim()) {
-        lastErr = `Empty output from ${model}`;
-        continue;
-      }
-      return { text: text.trim(), model };
-    } catch (e) {
-      lastErr = e?.message || String(e);
     }
   }
   throw new Error(lastErr);
@@ -221,9 +207,8 @@ STRICT ACCURACY RULES:
     "recommendations": ["2 to 3 actionable study or policy next steps grounded in findings"]
   }`;
 
-export async function analyzeDatasetWithAI(digest, { apiKey, provider } = {}) {
+export async function analyzeDatasetWithAI(digest, { apiKey } = {}) {
   const key = (apiKey ?? getSavedAiKey()).trim();
-  const prov = (provider ?? getSavedAiProvider()).trim();
 
   try {
     const resp = await fetch("/api/ai-extract", {
@@ -233,14 +218,13 @@ export async function analyzeDatasetWithAI(digest, { apiKey, provider } = {}) {
         task: "analyze",
         digest,
         apiKey: key,
-        provider: prov === "auto" ? "" : prov,
       }),
       signal: AbortSignal.timeout(25000),
     });
     if (resp.ok) {
       const data = await resp.json();
       if (data?.available && data?.analysis) {
-        return { analysis: data.analysis, model: data.model || data.provider };
+        return { analysis: data.analysis, model: data.model || "google/gemini-2.5-flash-lite" };
       }
       if (data?.reason && data.reason !== "no_ai_key" && !key) {
         throw new Error(data.reason);
@@ -250,14 +234,14 @@ export async function analyzeDatasetWithAI(digest, { apiKey, provider } = {}) {
 
   if (!key) {
     throw new Error(
-      "Add your Gemini / Qwen / OpenAI API key below (or set GEMINI_API_KEY in Vercel) to run AI analysis.",
+      "Set AI_GATEWAY_API_KEY in Vercel / .env.local (or enter an API key below) to run Gemini 2.5 Flash-Lite analysis.",
     );
   }
-  if (!key.startsWith("AQ.") && !key.startsWith("AIza") && !prov.startsWith("gemini")) {
-    throw new Error("Server /api/ai-extract is unreachable for non-Gemini keys in this offline/local mode.");
+  if (!key.startsWith("AQ.") && !key.startsWith("AIza")) {
+    throw new Error("Vercel /api/ai-extract is unavailable for Gateway keys in this offline/local mode.");
   }
 
-  const { text, model } = await callDirectGemini(key, prov, {
+  const { text, model } = await callDirectGemini(key, {
     systemPrompt: ANALYZE_SYSTEM,
     contents: [
       {
@@ -274,13 +258,8 @@ export async function analyzeDatasetWithAI(digest, { apiKey, provider } = {}) {
   return { analysis: cleanJsonText(text), model };
 }
 
-export async function askDatasetWithAI(
-  digest,
-  question,
-  { apiKey, provider } = {},
-) {
+export async function askDatasetWithAI(digest, question, { apiKey } = {}) {
   const key = (apiKey ?? getSavedAiKey()).trim();
-  const prov = (provider ?? getSavedAiProvider()).trim();
 
   try {
     const resp = await fetch("/api/ai-extract", {
@@ -291,24 +270,29 @@ export async function askDatasetWithAI(
         digest,
         question,
         apiKey: key,
-        provider: prov === "auto" ? "" : prov,
       }),
       signal: AbortSignal.timeout(25000),
     });
     if (resp.ok) {
       const data = await resp.json();
       if (data?.available && data?.answer) {
-        return { answer: data.answer, model: data.model || data.provider };
+        return { answer: data.answer, model: data.model || "google/gemini-2.5-flash-lite" };
+      }
+      if (data?.reason && data.reason !== "no_ai_key" && !key) {
+        throw new Error(data.reason);
       }
     }
   } catch {}
 
   if (!key) {
     throw new Error(
-      "Add your API key below to ask AI questions about this dataset.",
+      "Set AI_GATEWAY_API_KEY in Vercel / .env.local (or enter an API key below) to ask questions.",
     );
   }
-  const { text, model } = await callDirectGemini(key, prov, {
+  if (!key.startsWith("AQ.") && !key.startsWith("AIza")) {
+    throw new Error("Vercel /api/ai-extract is unavailable for Gateway keys in this offline/local mode.");
+  }
+  const { text, model } = await callDirectGemini(key, {
     systemPrompt:
       "You are an objective academic research assistant. Answer the researcher's question using ONLY the verified dataset digest provided. Quote exact counts, ratios, and percentages accurately, never extrapolate beyond recorded responses, and keep your answer concise and presentation-ready.",
     contents: [
@@ -341,7 +325,7 @@ function blobToBase64(blob) {
 export async function transcribeAudioWithAI(
   audioBlob,
   language = "en-IN",
-  { apiKey, provider } = {},
+  { apiKey } = {},
 ) {
   if (!audioBlob) throw new Error("No audio recording available to transcribe.");
   if (audioBlob.size > 3.2 * 1024 * 1024) {
@@ -350,7 +334,6 @@ export async function transcribeAudioWithAI(
     );
   }
   const key = (apiKey ?? getSavedAiKey()).trim();
-  const prov = (provider ?? getSavedAiProvider()).trim();
   const mimeType = (audioBlob.type || "audio/webm").split(";")[0];
   const audioBase64 = await blobToBase64(audioBlob);
 
@@ -364,14 +347,13 @@ export async function transcribeAudioWithAI(
         mimeType,
         language,
         apiKey: key,
-        provider: prov === "auto" ? "" : prov,
       }),
       signal: AbortSignal.timeout(26000),
     });
     if (resp.ok) {
       const data = await resp.json();
       if (data?.available && data?.transcript) {
-        return { transcript: data.transcript, model: data.model || data.provider };
+        return { transcript: data.transcript, model: data.model || "google/gemini-2.5-flash-lite" };
       }
       if (data?.reason && data.reason !== "no_ai_key" && !key) {
         throw new Error(data.reason);
@@ -379,19 +361,13 @@ export async function transcribeAudioWithAI(
     }
   } catch {}
 
-  if (!key) {
+  if (!key || (!key.startsWith("AQ.") && !key.startsWith("AIza"))) {
     throw new Error(
-      "Add your Gemini API key (in Import or Analysis AI settings) for AI audio transcription.",
+      "Set AI_GATEWAY_API_KEY in Vercel / .env.local (or enter a Gemini API key) for AI audio transcription.",
     );
   }
 
-  const { text, model } = await callDirectGemini(key, prov, {
-    modelsOverride: [
-      "gemini-3.5-transcribe",
-      "gemini-4-hydrogen",
-      "gemini-3.8-flash",
-      "gemini-flash-latest",
-    ],
+  const { text, model } = await callDirectGemini(key, {
     contents: [
       {
         role: "user",

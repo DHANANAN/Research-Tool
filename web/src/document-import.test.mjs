@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   countWords,
+  docxHtmlToStructuredText,
   MAX_IMPORT_WORDS,
   parseQuestionnaires,
   readDocument,
@@ -603,4 +604,32 @@ services
     q63?.choices[1].label,
     "Booking appointments or accessing digital healthcare and telemedicine services",
   );
+});
+
+test("preserves DOCX HTML list structure, repeated scale options, and inline Select-all choices", () => {
+  const html = `
+    <p>SMART CITIES STUDY</p>
+    <h1>SECTION I: DEMOGRAPHICS</h1>
+    <ol><li>Current age</li></ol><ul><li>Short text or number</li></ul>
+    <ol><li>Gender</li></ol><ul><li>Female</li><li>Male</li></ul>
+    <h1>SECTION VI: ANXIETY</h1>
+    <ol><li>Statement one</li></ol><ul><li>Strongly Disagree</li><li>Disagree</li><li>Neutral</li><li>Agree</li><li>Strongly Agree</li></ul>
+    <ol><li>Statement two</li></ol><ul><li>Strongly Disagree</li><li>Disagree</li><li>Neutral</li><li>Agree</li><li>Strongly Agree</li></ul>
+    <ol><li>Statement three</li></ol><ul><li>Strongly Disagree</li><li>Disagree</li><li>Neutral</li><li>Agree</li><li>Strongly Agree</li></ul>
+  `;
+  const text = docxHtmlToStructuredText(html);
+  const drafts = parseQuestionnaires(text, false);
+  const qs = drafts[0].questions;
+  assert.equal(qs.find((q) => q.label === "Current age")?.kind, "integer");
+  assert.equal(qs.find((q) => q.label === "Gender")?.choices.length, 2);
+  assert.equal(qs.find((q) => q.label === "Statement three")?.choices.length, 5);
+
+  const inline = parseQuestionnaires(
+    "Study\n\nSection 1: Workshops\n1. Are you aware of workshops? Which areas would you like support in? (Select all that apply: Smartphones / Free Wi-Fi / Healthcare / Not sure)",
+    false,
+  );
+  const iqs = inline[0].questions.filter((q) => q.kind !== "section");
+  assert.equal(iqs.length, 2);
+  assert.equal(iqs[1].kind, "multiple");
+  assert.equal(iqs[1].choices.length, 4);
 });

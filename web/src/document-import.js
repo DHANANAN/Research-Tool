@@ -157,6 +157,72 @@ async function readPdfDocument(file, onProgress) {
   return combined;
 }
 
+function decodeHtmlEntities(str) {
+  return String(str || "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function stripTags(html) {
+  return decodeHtmlEntities(
+    String(html || "")
+      .replace(/<br\s*\/?>/gi, " ")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function docxHtmlToStructuredText(html) {
+  let out = String(html || "")
+    .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, "$1")
+    .replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_, tableInner) => {
+      const rows = [];
+      for (const rowMatch of tableInner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+        const cells = [];
+        for (const cellMatch of rowMatch[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)) {
+          const val = stripTags(cellMatch[1]);
+          if (val) cells.push(val);
+        }
+        if (cells.length) rows.push(cells.join("\t"));
+      }
+      return rows.length ? `\n${rows.join("\n")}\n` : "\n";
+    })
+    .replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi, (_, listInner) => {
+      let idx = 0;
+      const items = [];
+      for (const liMatch of listInner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+        const txt = stripTags(liMatch[1]);
+        if (txt) items.push(`${++idx}. ${txt}`);
+      }
+      return items.length ? `\n${items.join("\n")}\n` : "\n";
+    })
+    .replace(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi, (_, listInner) => {
+      const items = [];
+      for (const liMatch of listInner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+        const txt = stripTags(liMatch[1]);
+        if (txt) items.push(`- ${txt}`);
+      }
+      return items.length ? `\n${items.join("\n")}\n` : "\n";
+    })
+    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, inner) => `\n- ${stripTags(inner)}\n`)
+    .replace(/<\/(?:h[1-6]|p|div)>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "");
+
+  return decodeHtmlEntities(out)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
 export async function readDocument(file, onProgress) {
   if (!file) throw new Error("Choose a PDF, DOCX, Markdown, or text document.");
   if (file.size > 15 * 1024 * 1024) {
@@ -174,11 +240,16 @@ export async function readDocument(file, onProgress) {
       percent: 45,
       message: "Reading Word (.docx) document…",
     });
-    const { extractRawText } = await import("mammoth/mammoth.browser");
-    const result = await extractRawText({
-      arrayBuffer: await file.arrayBuffer(),
-    });
-    text = result.value || "";
+    const buffer = await file.arrayBuffer();
+    const mammoth = await import("mammoth/mammoth.browser");
+    if (typeof mammoth.convertToHtml === "function") {
+      const htmlResult = await mammoth.convertToHtml({ arrayBuffer: buffer });
+      text = docxHtmlToStructuredText(htmlResult.value || "");
+    }
+    if (!text.trim() && typeof mammoth.extractRawText === "function") {
+      const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+      text = result.value || "";
+    }
   } else if (/\.(txt|md|markdown)$/i.test(name) || type.startsWith("text/")) {
     onProgress?.({
       phase: "text",
@@ -265,12 +336,21 @@ function stripRepeatedHeaders(rawLines) {
   for (const line of rawLines) {
     const key = line.replace(/\s+/g, " ").trim().toLowerCase();
     if (!key || key.length > 100) continue;
-    if (/^\d+[.)]\s/.test(key) || /^\(?[a-z][.)]\s/i.test(key)) continue;
+    if (
+      /^\d+[.)]\s/.test(key) ||
+      parseOptionLine(line) ||
+      PARAM_HEADING_RE.test(line) ||
+      TYPE_HINT_RE.test(line)
+    )
+      continue;
     counts.set(key, (counts.get(key) || 0) + 1);
   }
   return rawLines.filter((line) => {
     const key = line.replace(/\s+/g, " ").trim().toLowerCase();
     if (!key) return false;
+    if (parseOptionLine(line) || PARAM_HEADING_RE.test(line) || TYPE_HINT_RE.test(line)) {
+      return true;
+    }
     const count = counts.get(key) || 0;
     if (
       count >= 3 &&
@@ -366,6 +446,16 @@ function findQuestionnaireStart(rawLines) {
 }
 
 function splitInlineChoices(line) {
+  const multiQ = line.match(
+    /^(.+?\?)\s+((?:Which|What|Who|Where|When|Why|How|Do|Does|Did|Are|Is|Have|Has|Had|Can|Could|Would|Will|If|Please)\b.+)$/i,
+  );
+  if (multiQ && (multiQ[2].includes("?") || /\([^()]*\/[^()]*\)\s*$/.test(multiQ[2]))) {
+    return [
+      ...splitInlineChoices(multiQ[1].trim()),
+      ...splitInlineChoices(multiQ[2].trim()),
+    ];
+  }
+
   for (const marker of ["[ ]", "[x]", "[X]", "☐", "□", "○", "◯", "●"]) {
     const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(`(?:^|\\s)${escaped}\\s*`, "g");
@@ -487,7 +577,9 @@ function inferQuestionFields(rawLabel, qualitative) {
   let extra = {};
 
   const binary = label.match(/[\[(]\s*Yes\s*\/\s*No\s*[\])]\s*$/i);
-  const options = label.match(/\(([^()]*\/[^()]*)\)\s*$/);
+  const options = label.match(
+    /\(((?:(?:Select all that apply|Check all that apply|Tick all that apply|Multiple(?:\s+options|\s+choices|\s+selections)?(?:\s+can be selected|\s+allowed)?|Choose(?:\s+all|\s+one)?)\s*:\s*)?)([^()]*\/[^()]*)\)\s*$/i,
+  );
   const colon = label.match(/^([^:]+):\s*(.+\/.+)$/s);
 
   if (binary) {
@@ -495,16 +587,19 @@ function inferQuestionFields(rawLabel, qualitative) {
     label = label.slice(0, binary.index).trim();
   } else if (
     options &&
-    !/\b(?:Rs|USD|INR|DD\/MM|MM\/DD|Yes\/No|s\/he|wifi|wi-fi)\b/i.test(options[1]) &&
-    options[1].split("/").every((s) => s.trim().length <= 40) &&
-    !/multiple can be/i.test(options[1])
+    !/\b(?:Rs|USD|INR|DD\/MM|MM\/DD|s\/he)\b/i.test(options[2]) &&
+    options[2].split("/").every((s) => s.trim().length > 0 && s.trim().length <= 120) &&
+    !/multiple can be/i.test(options[2])
   ) {
-    const values = options[1]
+    const values = options[2]
       .split("/")
       .map((v) => v.trim())
       .filter(Boolean);
     if (values.length > 1) {
-      kind = "single";
+      const hintPrefix = `${options[1] || ""} ${label.slice(0, options.index)}`;
+      kind = /select all|check all|tick all|multiple/i.test(hintPrefix)
+        ? "multiple"
+        : "single";
       choices = values.map((v, i) => ({ code: `option_${i + 1}`, label: v }));
       label = label.slice(0, options.index).trim();
     }
@@ -871,7 +966,8 @@ export function parseQuestionnaires(text, split = true) {
       (/^[^:]{2,80}:\s*[^/\n]+\/[^/\n]+/.test(line) ||
         /\[\s*Yes\s*\/\s*No\s*\]\s*$/i.test(line));
     const looksLikeStandaloneQuestion =
-      !activeQuestionNeedsContinuation && line.endsWith("?");
+      !activeQuestionNeedsContinuation &&
+      (line.endsWith("?") || /\?\s*\([^()]+\)\s*$/.test(line));
     const looksLikeFieldPrompt =
       !activeQuestionNeedsContinuation &&
       /[_]{3,}\s*$/.test(line) &&
@@ -1135,55 +1231,94 @@ function normalizeAiDrafts(payload, modelUsed) {
   return out;
 }
 
-async function callBrowserGemini(apiKey, provider, text, split) {
-  const models =
-    provider === "gemini-neon"
-      ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
-      : ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"];
+async function callBrowserGemini(apiKey, text, split) {
+  const models = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
   const prompt = `Split mode: ${split ? "Split drafts per major section" : "Keep everything in ONE single draft inside drafts"}.\n\nDOCUMENT:\n${text.slice(0, 120000)}`;
   let lastErr = "Gemini call failed";
   for (const model of models) {
-    try {
-      const r = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: BROWSER_GEMINI_SYSTEM }] },
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: "application/json",
-              thinkingConfig: { thinkingBudget: 512 },
-            },
-          }),
-          signal: AbortSignal.timeout(12000),
-        },
-      );
-      if (!r.ok) {
-        lastErr = `${model} (${r.status})`;
-        if ([403, 404, 429, 503].includes(r.status)) continue;
-        throw new Error(lastErr);
+    for (const withJsonMime of [true, false]) {
+      try {
+        const r = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: BROWSER_GEMINI_SYSTEM }] },
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              generationConfig: {
+                temperature: 0.1,
+                ...(withJsonMime ? { responseMimeType: "application/json" } : {}),
+              },
+            }),
+            signal: AbortSignal.timeout(18000),
+          },
+        );
+        if (!r.ok) {
+          lastErr = `${model} (${r.status})`;
+          if (r.status === 400 && withJsonMime) continue;
+          if ([400, 403, 404, 429, 503].includes(r.status)) break;
+          throw new Error(lastErr);
+        }
+        const data = await r.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const txt =
+          parts.find((p) => typeof p?.text === "string" && !p?.thought)?.text ||
+          parts.map((p) => p?.text || "").join("\n");
+        const cleaned = txt
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/```\s*$/i, "")
+          .trim();
+        const start = cleaned.indexOf("{");
+        const end = cleaned.lastIndexOf("}");
+        const parsed = JSON.parse(start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned);
+        const drafts = normalizeAiDrafts(parsed, model);
+        if (drafts.length) return drafts;
+      } catch (e) {
+        lastErr = e?.message || String(e);
       }
-      const data = await r.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const txt = parts.find((p) => typeof p?.text === "string" && !p?.thought)?.text || parts.map((p) => p?.text || "").join("\n");
-      const cleaned = txt.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
-      const parsed = JSON.parse(cleaned);
-      const drafts = normalizeAiDrafts(parsed, model);
-      if (drafts.length) return drafts;
-    } catch (e) {
-      lastErr = e?.message || String(e);
     }
   }
   throw new Error(lastErr);
 }
 
+export async function fetchGoogleFormOrDoc(url, split = false, { onProgress, skipNetwork = false } = {}) {
+  const cleanUrl = String(url || "").trim();
+  if (!cleanUrl) throw new Error("Paste a public Google Form or Google Doc link.");
+  onProgress?.({
+    phase: "ai",
+    percent: 35,
+    message: "Fetching Google Form / Doc…",
+  });
+  const resp = await fetch("/api/ai-extract", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task: "fetch_google", url: cleanUrl }),
+    signal: AbortSignal.timeout(18000),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.error) {
+    throw new Error(data.error || "Unable to fetch that Google Form or Doc.");
+  }
+  if (Array.isArray(data.drafts) && data.drafts.length > 0) {
+    onProgress?.({
+      phase: "done",
+      percent: 100,
+      message: "Imported from Google Forms structure",
+    });
+    return { drafts: data.drafts, rawText: "" };
+  }
+  if (data.text) {
+    const drafts = await extractWithAI(data.text, split, { onProgress, skipNetwork });
+    return { drafts, rawText: data.text };
+  }
+  throw new Error("No questions found in the linked Google Form or Doc.");
+}
+
 export async function extractWithAI(
   text,
   split = false,
-  { apiKey = "", provider = "", onProgress, skipNetwork = false } = {},
+  { apiKey = "", onProgress, skipNetwork = false } = {},
 ) {
   const words = countWords(text);
   if (words > MAX_IMPORT_WORDS) {
@@ -1193,28 +1328,25 @@ export async function extractWithAI(
   }
   let aiFallbackNote = "";
   const trimmedKey = String(apiKey || "").trim();
-  const isGoogleKey =
-    trimmedKey.startsWith("AQ.") ||
-    trimmedKey.startsWith("AIza") ||
-    provider.startsWith("gemini");
+  const isGoogleKey = trimmedKey.startsWith("AQ.") || trimmedKey.startsWith("AIza");
 
   if (!skipNetwork && typeof fetch === "function") {
     try {
       onProgress?.({
         phase: "ai",
         percent: 82,
-        message: "Structuring questions & options with Gemini AI…",
+        message: "Structuring questions & options with Gemini 2.5 Flash-Lite…",
       });
       const resp = await fetch("/api/ai-extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, split, apiKey: trimmedKey, provider }),
+        body: JSON.stringify({ task: "extract", text, split, apiKey: trimmedKey }),
         signal: AbortSignal.timeout(26000),
       });
       if (resp.ok) {
         const data = await resp.json();
         if (data?.available && Array.isArray(data.drafts) && data.drafts.length > 0) {
-          const modelUsed = data.model || data.provider || "AI";
+          const modelUsed = data.model || "google/gemini-2.5-flash-lite";
           onProgress?.({
             phase: "done",
             percent: 100,
@@ -1223,11 +1355,11 @@ export async function extractWithAI(
           return data.drafts.map((d) => ({ ...d, aiModel: modelUsed }));
         }
         if (data?.reason && data.reason !== "no_ai_key") {
-          aiFallbackNote = `Server AI (${data.reason}) unavailable; used local parser.`;
+          aiFallbackNote = `AI Gateway (${data.reason}) unavailable; used smart local parser.`;
         }
       }
     } catch {
-      /* Endpoint unavailable (e.g. demo/Rust backend); try direct Gemini below if key provided */
+      /* Server endpoint unavailable; fallback below */
     }
 
     if (trimmedKey && isGoogleKey) {
@@ -1235,13 +1367,13 @@ export async function extractWithAI(
         onProgress?.({
           phase: "ai",
           percent: 88,
-          message: "Connecting directly to Gemini 4 Hydrogen…",
+          message: "Connecting directly to Gemini 2.5 Flash-Lite…",
         });
-        const directDrafts = await callBrowserGemini(trimmedKey, provider, text, split);
+        const directDrafts = await callBrowserGemini(trimmedKey, text, split);
         onProgress?.({
           phase: "done",
           percent: 100,
-          message: `Structured with ${directDrafts[0]?.aiModel || "Gemini"}`,
+          message: `Structured with ${directDrafts[0]?.aiModel || "gemini-2.5-flash-lite"}`,
         });
         return directDrafts;
       } catch (e) {
