@@ -4,6 +4,7 @@ import {
   readDocument,
   documentSections,
   parseQuestionnaires,
+  extractWithAI,
   countWords,
   MAX_IMPORT_WORDS,
 } from "./document-import.js";
@@ -4521,6 +4522,9 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
   const [mode, setMode] = useState("document"),
     [text, setText] = useState(""),
     [file, setFile] = useState(null),
+    [aiKey, setAiKey] = useState(
+      () => sessionStorage.getItem("research-ai-key") || "",
+    ),
     [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(null),
     [result, setResult] = useState(null);
@@ -4549,6 +4553,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
     setProgress(null);
     try {
       let candidate;
+      const skipNetwork = isDemoMode() && !aiKey.trim();
       if (mode === "document" || (docFile && docFile instanceof File)) {
         if (!docFile)
           throw new Error(
@@ -4556,7 +4561,11 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
           );
         const extracted = await readDocument(docFile, setProgress);
         setText(extracted);
-        const candidates = parseQuestionnaires(extracted, splitSections);
+        const candidates = await extractWithAI(extracted, splitSections, {
+          apiKey: aiKey,
+          onProgress: setProgress,
+          skipNetwork,
+        });
         setBatch(candidates);
         setSelectedIndexes(candidates.map((_, i) => i));
         setCreated([]);
@@ -4571,7 +4580,11 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             `Pasted text has ${wordCount.toLocaleString()} words, exceeding the ${MAX_IMPORT_WORDS.toLocaleString()}-word maximum.`,
           );
         }
-        const candidates = parseQuestionnaires(text, splitSections);
+        const candidates = await extractWithAI(text, splitSections, {
+          apiKey: aiKey,
+          onProgress: setProgress,
+          skipNetwork,
+        });
         setBatch(candidates);
         setSelectedIndexes(candidates.map((_, i) => i));
         setCreated([]);
@@ -4696,6 +4709,23 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             Create separate drafts for document sections (otherwise keep one
             questionnaire)
           </label>
+          <details className="checkpoint-details" style={{ marginTop: 8 }}>
+            <summary>AI extraction settings (optional)</summary>
+            <label style={{ marginTop: 8 }}>
+              Gemini / OpenAI / Groq API key (optional for session)
+              <input
+                type="password"
+                value={aiKey}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAiKey(val);
+                  if (val.trim()) sessionStorage.setItem("research-ai-key", val.trim());
+                  else sessionStorage.removeItem("research-ai-key");
+                }}
+                placeholder="AIza… or sk-… (uses server AI or local parser if blank)"
+              />
+            </label>
+          </details>
           <div className="modal-actions">
             <Button variant="secondary" onClick={onClose} disabled={busy}>
               Cancel
@@ -4729,6 +4759,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                 {batch.length > 1
                   ? `${selectedIndexes.length} of ${batch.length} selected · ${totalQuestions} questions total`
                   : `${totalQuestions} extracted questions · unpublished · review required`}
+                {result.aiExtracted ? " · Structured with AI" : ""}
                 {wordCount > 0 ? ` · ${wordCount.toLocaleString()} words` : ""}
               </p>
             </div>

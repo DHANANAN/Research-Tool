@@ -346,14 +346,18 @@ function findQuestionnaireStart(rawLines) {
     return { startIdx: structuredIdx + 1, summary };
   }
 
-  // If cover/consent metadata precedes Section I / Section 1, jump straight to Section I
+  // If cover/consent metadata precedes Section I / Section 1, OR there are no numbered questions before Section 1, jump straight to Section 1
   if (firstSectionIdx > 0) {
-    const preamble = rawLines.slice(0, firstSectionIdx).join(" ");
+    const preambleLines = rawLines.slice(0, firstSectionIdx);
+    const preamble = preambleLines.join(" ");
     const hasCoverOrConsent =
-      /Study Title|Funding Body|Principal Investigator|INFORMED CONSENT|Consent Declaration|What is this study about|Respondent Name/i.test(
+      /Study Title|Funding Body|Principal Investigator|INFORMED CONSENT|Consent Declaration|What is this study about|Respondent Name|RESPONDENT DETAILS/i.test(
         preamble,
       );
-    if (hasCoverOrConsent) {
+    const hasNumberedQuestionBeforeSection = preambleLines.some((l) =>
+      /^(?:Question\s+|Q\.?\s*)?\d+[.):]\s+/.test(l),
+    );
+    if (hasCoverOrConsent || !hasNumberedQuestionBeforeSection) {
       return { startIdx: firstSectionIdx, summary };
     }
   }
@@ -830,6 +834,28 @@ export function parseQuestionnaires(text, split = true) {
       if (prev.choices.length > 0) prev.kind = "multiple";
       return;
     }
+    if (
+      TYPE_HINT_RE.test(line) &&
+      prev &&
+      prev.kind !== "section" &&
+      prev.choices.length === 0
+    ) {
+      const hint = line.toLowerCase();
+      if (hint.includes("long") || hint.includes("paragraph")) {
+        prev.kind = "long_text";
+      } else if (hint === "date") {
+        prev.kind = "date";
+      } else if (
+        /^(?:number|numeric|integer|whole\s+number)$/.test(hint) ||
+        (hint.includes("number") &&
+          /\b(?:age|years|count|number|how many)\b/i.test(prev.label))
+      ) {
+        prev.kind = "integer";
+      } else {
+        prev.kind = "text";
+      }
+      return;
+    }
     const activeQuestionNeedsContinuation =
       prev &&
       prev.kind !== "section" &&
@@ -1062,4 +1088,46 @@ export function parseQuestionnaires(text, split = true) {
       "All answers start optional. Review inferred types, options, consent and branching before publishing.",
     ],
   }));
+}
+
+export async function extractWithAI(
+  text,
+  split = false,
+  { apiKey = "", onProgress, skipNetwork = false } = {},
+) {
+  const words = countWords(text);
+  if (words > MAX_IMPORT_WORDS) {
+    throw new Error(
+      `Split documents larger than ${MAX_IMPORT_WORDS.toLocaleString()} words before importing (received ${words.toLocaleString()} words).`,
+    );
+  }
+  if (!skipNetwork && typeof fetch === "function") {
+    try {
+      onProgress?.({
+        phase: "ai",
+        percent: 82,
+        message: "Structuring questions & options with AI…",
+      });
+      const resp = await fetch("/api/ai-extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, split, apiKey }),
+        signal: AbortSignal.timeout(26000),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data?.available && Array.isArray(data.drafts) && data.drafts.length > 0) {
+          onProgress?.({
+            phase: "done",
+            percent: 100,
+            message: `Structured ${data.drafts.length} questionnaire draft${data.drafts.length === 1 ? "" : "s"} with AI`,
+          });
+          return data.drafts;
+        }
+      }
+    } catch {
+      /* Network/endpoint unavailable; fall back cleanly to local parser */
+    }
+  }
+  return parseQuestionnaires(text, split);
 }

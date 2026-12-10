@@ -5,9 +5,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/proxy.js": { "maxDuration": 30 }
+    "api/proxy.js": { "maxDuration": 30 },
+    "api/ai-extract.js": { "maxDuration": 30 }
   },
   "rewrites": [
+    { "source": "/api/ai-extract", "destination": "/api/ai-extract" },
     { "source": "/api/:path*", "destination": "/api/proxy?path=:path*" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
