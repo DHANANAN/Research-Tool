@@ -495,6 +495,7 @@ function App() {
       setHistory([]);
       setQueue([]);
       setOfflineSession(false);
+      setScreen("overview");
     } catch (error) {
       notify(error.message, true);
     }
@@ -517,6 +518,7 @@ function App() {
       setHistory([]);
       setQueue([]);
       setOfflineSession(false);
+      setScreen("overview");
       setScreen("overview");
     } catch (error) {
       notify(error.message, true);
@@ -546,8 +548,10 @@ function App() {
         online={online}
         onSuccess={async () => {
           try {
-            await refresh();
             setScreen("overview");
+            setHistory([]);
+            setEditor(null);
+            await refresh();
           } catch (e) {
             notify(e.message, true);
           }

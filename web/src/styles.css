@@ -8214,6 +8214,27 @@ main {padding-top:24px;}
 }
 
 @media (max-width: 760px) {
+  .breadcrumbs {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+  .breadcrumbs strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .breadcrumb-link {
+    white-space: nowrap;
+  }
+  .topbar-back {
+    flex-shrink: 0;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .topbar-right {
+    flex-shrink: 0;
+  }
   .ai-analyst-card {
     padding: 14px;
   }
