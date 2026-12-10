@@ -60,11 +60,22 @@ function detectProvider(env, userKey, requestedProvider) {
   const req = (requestedProvider || "").trim().toLowerCase();
   if (key) {
     if (req && req !== "auto") return { provider: req, key };
-    if (key.startsWith("AIza")) return { provider: "gemini", key };
+    if (key.startsWith("AIza") || key.startsWith("AQ.")) {
+      return { provider: "gemini", key };
+    }
     if (key.startsWith("gsk_")) return { provider: "groq", key };
     if (key.startsWith("hf_")) return { provider: "huggingface", key };
     if (key.startsWith("sk-or-")) return { provider: "openrouter", key };
     return { provider: "openai", key };
+  }
+  if (
+    (env.GEMINI_API_KEY || env.GOOGLE_API_KEY) &&
+    (!req || req === "gemini" || req === "gemini-hydrogen" || req === "gemini-neon")
+  ) {
+    return {
+      provider: req && req !== "auto" ? req : "gemini",
+      key: (env.GEMINI_API_KEY || env.GOOGLE_API_KEY).trim(),
+    };
   }
   if (env.OPENROUTER_API_KEY && (!req || req === "openrouter")) {
     return { provider: "openrouter", key: env.OPENROUTER_API_KEY.trim() };
@@ -95,12 +106,6 @@ function detectProvider(env, userKey, requestedProvider) {
       model: env.AI_MODEL?.trim() || "qwen2.5-72b-instruct",
     };
   }
-  if ((env.GEMINI_API_KEY || env.GOOGLE_API_KEY) && (!req || req === "gemini")) {
-    return {
-      provider: "gemini",
-      key: (env.GEMINI_API_KEY || env.GOOGLE_API_KEY).trim(),
-    };
-  }
   if (env.OPENAI_API_KEY && (!req || req === "openai")) {
     return { provider: "openai", key: env.OPENAI_API_KEY.trim() };
   }
@@ -118,32 +123,81 @@ function parseJsonClean(raw) {
   return JSON.parse(start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned);
 }
 
+async function callGeminiModelChain(key, models, userPrompt) {
+  let lastErr = "Gemini request failed";
+  for (const model of models) {
+    try {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": key,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: "application/json",
+              ...(model.startsWith("gemini-4") || model.startsWith("gemini-3")
+                ? { thinkingConfig: { thinkingBudget: 512 } }
+                : {}),
+            },
+          }),
+          signal: AbortSignal.timeout(12000),
+        },
+      );
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => "");
+        lastErr = `${model} (${resp.status})${errBody.includes("quota") ? " quota exceeded" : ""}`;
+        if ([403, 404, 429, 503].includes(resp.status)) continue;
+        throw new Error(lastErr);
+      }
+      const data = await resp.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const textPart =
+        parts.find((p) => typeof p?.text === "string" && !p?.thought)?.text ||
+        parts.map((p) => p?.text || "").join("\n");
+      if (!textPart.trim()) {
+        lastErr = `Empty response from ${model}`;
+        continue;
+      }
+      return { parsed: parseJsonClean(textPart), modelUsed: model };
+    } catch (e) {
+      lastErr = e?.message || String(e);
+    }
+  }
+  throw new Error(lastErr);
+}
+
 async function callLLM(creds, text, split) {
   const { provider, key } = creds;
   const userPrompt = `Split mode: ${split ? "Create separate draft objects in `drafts` per major section" : "Keep all sections together in ONE single draft object inside `drafts`"}.\n\nDOCUMENT TEXT:\n${text.slice(0, 120000)}`;
 
-  if (provider === "gemini") {
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
-          },
-        }),
-        signal: AbortSignal.timeout(25000),
-      },
-    );
-    if (!resp.ok) throw new Error(`Gemini error (${resp.status})`);
-    const data = await resp.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!raw) throw new Error("Empty Gemini response");
-    return parseJsonClean(raw);
+  if (
+    provider === "gemini" ||
+    provider === "gemini-hydrogen" ||
+    provider === "gemini-neon"
+  ) {
+    const models =
+      provider === "gemini-neon"
+        ? [
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-flash-latest",
+          ]
+        : [
+            "gemini-4-hydrogen",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-flash-latest",
+            "gemini-4-neon",
+          ];
+    return callGeminiModelChain(key, models, userPrompt);
   }
 
   const providerConfigs = {
@@ -193,13 +247,13 @@ async function callLLM(creds, text, split) {
         { role: "user", content: userPrompt },
       ],
     }),
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(24000),
   });
   if (!resp.ok) throw new Error(`${provider} error (${resp.status})`);
   const data = await resp.json();
   const raw = data?.choices?.[0]?.message?.content;
   if (!raw) throw new Error("Empty AI response");
-  return parseJsonClean(raw);
+  return { parsed: parseJsonClean(raw), modelUsed: cfg.model };
 }
 
 function normalizeDrafts(payload) {
@@ -324,8 +378,8 @@ module.exports = async function handler(request, response) {
   }
 
   try {
-    const raw = await callLLM(creds, text, split);
-    const drafts = normalizeDrafts(raw);
+    const { parsed, modelUsed } = await callLLM(creds, text, split);
+    const drafts = normalizeDrafts(parsed);
     if (!drafts.length) {
       response.statusCode = 200;
       response.end(JSON.stringify({ available: false, reason: "empty_ai" }));
@@ -333,7 +387,12 @@ module.exports = async function handler(request, response) {
     }
     response.statusCode = 200;
     response.end(
-      JSON.stringify({ available: true, provider: creds.provider, drafts }),
+      JSON.stringify({
+        available: true,
+        provider: creds.provider,
+        model: modelUsed,
+        drafts,
+      }),
     );
   } catch (err) {
     response.statusCode = 200;

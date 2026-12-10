@@ -4548,10 +4548,10 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
     [text, setText] = useState(""),
     [file, setFile] = useState(null),
     [aiKey, setAiKey] = useState(
-      () => sessionStorage.getItem("research-ai-key") || "",
+      () => localStorage.getItem("research-ai-key") || sessionStorage.getItem("research-ai-key") || "",
     ),
     [aiProvider, setAiProvider] = useState(
-      () => sessionStorage.getItem("research-ai-provider") || "auto",
+      () => localStorage.getItem("research-ai-provider") || sessionStorage.getItem("research-ai-provider") || "auto",
     ),
     [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(null),
@@ -4740,7 +4740,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             questionnaire)
           </label>
           <details className="checkpoint-details" style={{ marginTop: 8 }}>
-            <summary>AI extraction settings (Qwen / Gemini / OpenAI / Groq)</summary>
+            <summary>AI extraction settings (Gemini 4 Hydrogen / Neon / Qwen / OpenAI)</summary>
             <label style={{ marginTop: 8 }}>
               Model provider
               <select
@@ -4748,33 +4748,55 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                 onChange={(e) => {
                   const val = e.target.value;
                   setAiProvider(val);
+                  localStorage.setItem("research-ai-provider", val);
                   sessionStorage.setItem("research-ai-provider", val);
                 }}
               >
                 <option value="auto">Auto-detect (Server / Key prefix)</option>
+                <option value="gemini-hydrogen">Gemini 4 Hydrogen (Google)</option>
+                <option value="gemini-neon">Gemini 4 Neon (Google)</option>
+                <option value="gemini">Gemini Auto (Hydrogen / 3.8 Flash)</option>
                 <option value="openrouter">Qwen 2.5 72B (OpenRouter)</option>
                 <option value="huggingface">Qwen 2.5 72B (Hugging Face)</option>
                 <option value="dashscope">Qwen Plus (Alibaba DashScope)</option>
                 <option value="together">Qwen 2.5 72B (Together AI)</option>
                 <option value="groq">Qwen3 32B (Groq)</option>
-                <option value="gemini">Gemini 2.5 Flash (Google)</option>
                 <option value="openai">GPT-4o Mini (OpenAI)</option>
               </select>
             </label>
             <label style={{ marginTop: 8 }}>
-              API key (optional for this session)
+              API key (optional for this browser)
               <input
                 type="password"
                 value={aiKey}
                 onChange={(e) => {
                   const val = e.target.value;
                   setAiKey(val);
-                  if (val.trim()) sessionStorage.setItem("research-ai-key", val.trim());
-                  else sessionStorage.removeItem("research-ai-key");
+                  if (val.trim()) {
+                    localStorage.setItem("research-ai-key", val.trim());
+                    sessionStorage.setItem("research-ai-key", val.trim());
+                  } else {
+                    localStorage.removeItem("research-ai-key");
+                    sessionStorage.removeItem("research-ai-key");
+                  }
                 }}
-                placeholder="hf_…, sk-or-…, AIza…, gsk_…, or sk-… (uses server AI or local parser if blank)"
+                placeholder="AQ.…, AIza…, hf_…, sk-or-…, gsk_…, or sk-…"
               />
             </label>
+            {aiKey && (
+              <button
+                type="button"
+                className="text-button danger-text"
+                style={{ marginTop: 6 }}
+                onClick={() => {
+                  setAiKey("");
+                  localStorage.removeItem("research-ai-key");
+                  sessionStorage.removeItem("research-ai-key");
+                }}
+              >
+                Clear saved API key
+              </button>
+            )}
           </details>
           <div className="modal-actions">
             <Button variant="secondary" onClick={onClose} disabled={busy}>
@@ -4809,7 +4831,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
                 {batch.length > 1
                   ? `${selectedIndexes.length} of ${batch.length} selected · ${totalQuestions} questions total`
                   : `${totalQuestions} extracted questions · unpublished · review required`}
-                {result.aiExtracted ? " · Structured with AI" : ""}
+                {result.aiExtracted ? ` · Structured with ${result.aiModel || "AI"}` : ""}
                 {wordCount > 0 ? ` · ${wordCount.toLocaleString()} words` : ""}
               </p>
             </div>

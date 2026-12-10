@@ -1090,6 +1090,96 @@ export function parseQuestionnaires(text, split = true) {
   }));
 }
 
+const BROWSER_GEMINI_SYSTEM = `Convert raw questionnaire text into clean JSON, ignoring cover pages, metadata (Funding Body, Principal Investigator, Date), Respondent Name/City, FAQ bullets, Informed Consent blocks, page headers, Instructions, and score summary rows. Keep every section heading (kind:"section") and every real question in order with kind in [section,text,long_text,integer,decimal,boolean,single,multiple,date], clean label (without leading numbers), and choices:["Opt 1",...]. Convert "Short text"/"Short text or number" into text/integer (choices:[]). Split multi-parameter service blocks (Awareness, Usage, Familiarity, Ease of Use) into separate single questions. Return strictly JSON: {"drafts":[{"title":"...","description":"...","questions":[{"kind":"...","label":"...","choices":[]}]}]}`;
+
+function normalizeAiDrafts(payload, modelUsed) {
+  const valid = new Set(["section", "text", "long_text", "integer", "decimal", "boolean", "single", "multiple", "date"]);
+  const rawDrafts = Array.isArray(payload?.drafts) ? payload.drafts : payload?.questions ? [payload] : [];
+  let c = 0;
+  const out = [];
+  for (const d of rawDrafts) {
+    const qs = [];
+    for (const q of Array.isArray(d?.questions) ? d.questions : []) {
+      const label = String(q?.label || "").trim();
+      if (!label) continue;
+      let kind = valid.has(q?.kind) ? q.kind : "text";
+      let choices = (Array.isArray(q?.choices) ? q.choices : [])
+        .map((ch, idx) => {
+          const l = String(typeof ch === "string" ? ch : ch?.label || "").trim();
+          return l ? { code: `option_${idx + 1}`, label: l } : null;
+        })
+        .filter(Boolean);
+      if (kind === "section") choices = [];
+      else if (choices.length === 2 && choices.every((ch) => ["yes", "no"].includes(ch.label.toLowerCase()))) {
+        kind = "boolean";
+        choices = [];
+      } else if (choices.length > 0 && !["single", "multiple"].includes(kind)) {
+        kind = "single";
+      } else if (choices.length === 0 && ["single", "multiple"].includes(kind)) {
+        kind = "text";
+      }
+      qs.push({ id: kind === "section" ? `section_${++c}` : `q_import_${++c}`, kind, label, required: false, choices });
+    }
+    if (!qs.some((q) => q.kind !== "section")) continue;
+    for (let i = 0; i < qs.length; i += MAX_IMPORT_QUESTIONS) {
+      out.push({
+        title: String(d?.title || "Imported questionnaire").trim().slice(0, 120) + (qs.length > MAX_IMPORT_QUESTIONS ? ` (Part ${Math.floor(i / MAX_IMPORT_QUESTIONS) + 1})` : ""),
+        description: String(d?.description || "AI-extracted draft. Review questions before publishing.").trim().slice(0, 400),
+        questions: qs.slice(i, i + MAX_IMPORT_QUESTIONS),
+        warnings: [`Structured with ${modelUsed}. Review wording, question types, choices, and branching before publishing.`],
+        aiExtracted: true,
+        aiModel: modelUsed,
+      });
+    }
+  }
+  return out;
+}
+
+async function callBrowserGemini(apiKey, provider, text, split) {
+  const models =
+    provider === "gemini-neon"
+      ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+      : ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"];
+  const prompt = `Split mode: ${split ? "Split drafts per major section" : "Keep everything in ONE single draft inside drafts"}.\n\nDOCUMENT:\n${text.slice(0, 120000)}`;
+  let lastErr = "Gemini call failed";
+  for (const model of models) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: BROWSER_GEMINI_SYSTEM }] },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: "application/json",
+              thinkingConfig: { thinkingBudget: 512 },
+            },
+          }),
+          signal: AbortSignal.timeout(12000),
+        },
+      );
+      if (!r.ok) {
+        lastErr = `${model} (${r.status})`;
+        if ([403, 404, 429, 503].includes(r.status)) continue;
+        throw new Error(lastErr);
+      }
+      const data = await r.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const txt = parts.find((p) => typeof p?.text === "string" && !p?.thought)?.text || parts.map((p) => p?.text || "").join("\n");
+      const cleaned = txt.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+      const parsed = JSON.parse(cleaned);
+      const drafts = normalizeAiDrafts(parsed, model);
+      if (drafts.length) return drafts;
+    } catch (e) {
+      lastErr = e?.message || String(e);
+    }
+  }
+  throw new Error(lastErr);
+}
+
 export async function extractWithAI(
   text,
   split = false,
@@ -1101,33 +1191,71 @@ export async function extractWithAI(
       `Split documents larger than ${MAX_IMPORT_WORDS.toLocaleString()} words before importing (received ${words.toLocaleString()} words).`,
     );
   }
+  let aiFallbackNote = "";
+  const trimmedKey = String(apiKey || "").trim();
+  const isGoogleKey =
+    trimmedKey.startsWith("AQ.") ||
+    trimmedKey.startsWith("AIza") ||
+    provider.startsWith("gemini");
+
   if (!skipNetwork && typeof fetch === "function") {
     try {
       onProgress?.({
         phase: "ai",
         percent: 82,
-        message: "Structuring questions & options with AI…",
+        message: "Structuring questions & options with Gemini AI…",
       });
       const resp = await fetch("/api/ai-extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, split, apiKey, provider }),
+        body: JSON.stringify({ text, split, apiKey: trimmedKey, provider }),
         signal: AbortSignal.timeout(26000),
       });
       if (resp.ok) {
         const data = await resp.json();
         if (data?.available && Array.isArray(data.drafts) && data.drafts.length > 0) {
+          const modelUsed = data.model || data.provider || "AI";
           onProgress?.({
             phase: "done",
             percent: 100,
-            message: `Structured ${data.drafts.length} questionnaire draft${data.drafts.length === 1 ? "" : "s"} with AI`,
+            message: `Structured ${data.drafts.length} draft${data.drafts.length === 1 ? "" : "s"} with ${modelUsed}`,
           });
-          return data.drafts;
+          return data.drafts.map((d) => ({ ...d, aiModel: modelUsed }));
+        }
+        if (data?.reason && data.reason !== "no_ai_key") {
+          aiFallbackNote = `Server AI (${data.reason}) unavailable; used local parser.`;
         }
       }
     } catch {
-      /* Network/endpoint unavailable; fall back cleanly to local parser */
+      /* Endpoint unavailable (e.g. demo/Rust backend); try direct Gemini below if key provided */
+    }
+
+    if (trimmedKey && isGoogleKey) {
+      try {
+        onProgress?.({
+          phase: "ai",
+          percent: 88,
+          message: "Connecting directly to Gemini 4 Hydrogen…",
+        });
+        const directDrafts = await callBrowserGemini(trimmedKey, provider, text, split);
+        onProgress?.({
+          phase: "done",
+          percent: 100,
+          message: `Structured with ${directDrafts[0]?.aiModel || "Gemini"}`,
+        });
+        return directDrafts;
+      } catch (e) {
+        aiFallbackNote = `Gemini API (${e?.message || "unavailable"}); used smart local parser.`;
+      }
     }
   }
-  return parseQuestionnaires(text, split);
+
+  const fallback = parseQuestionnaires(text, split);
+  if (aiFallbackNote) {
+    return fallback.map((d) => ({
+      ...d,
+      warnings: [aiFallbackNote, ...(d.warnings || [])],
+    }));
+  }
+  return fallback;
 }
