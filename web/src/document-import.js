@@ -235,7 +235,7 @@ const MATRIX_AWARENESS_SCALE = [
 
 // Global table/score noise (never a question in any scale)
 const GLOBAL_NOISE_RE =
-  /^(?:Parameters|Smart city service name|Awareness(?:\s+Usage)?(?:\s+Familiarity.*)?(?:\s+Ease of Use)?|Sum of (?:all )?score|Total\s*score|Statement\s+Strongly\s+Disagree.*|\(CIRCLE YOUR SELECTED OPTION\)|(?:Not at all|Slightly|Moderately|Very|Extremely)\s+(?:aware|familiar)(?:\s+(?:Never|Rarely|Occasionally|Frequently|Very Frequently|Not at all|Slightly|Moderately|Very|Extremely|Very difficult|Difficult|Neither easy nor difficult|Neither easy nor|Easy|Very easy).*)?|(?:Never|Rarely|Occasionally|Frequently|Very Frequently)(?:\s+(?:Not at all|Slightly|Moderately|Very|Extremely|Very difficult|Difficult|Neither easy nor|Easy|Very easy).*)?|(?:Very difficult|Neither easy nor difficult|Neither easy nor|Very easy)(?:\s+.*)?)$/i;
+  /^(?:Parameters|Smart city service name|Awareness\s+(?:Usage|Familiarity|Ease of Use).*|Sum of (?:all )?score|Total\s*score|Statement\s+Strongly\s+Disagree.*|\(CIRCLE YOUR SELECTED OPTION\)|(?:Not at all|Slightly|Moderately|Very|Extremely)\s+(?:aware|familiar)(?:\s+(?:Never|Rarely|Occasionally|Frequently|Very Frequently|Not at all|Slightly|Moderately|Very|Extremely|Very difficult|Difficult|Neither easy nor difficult|Neither easy nor|Easy|Very easy).*)?|(?:Never|Rarely|Occasionally|Frequently|Very Frequently)(?:\s+(?:Not at all|Slightly|Moderately|Very|Extremely|Very difficult|Difficult|Neither easy nor|Easy|Very easy).*)?|(?:Very difficult|Neither easy nor difficult|Neither easy nor|Very easy)(?:\s+.*)?)$/i;
 
 // Single/wrapped cell fragments inside Smart City matrix tables
 const MATRIX_CELL_FRAGMENT_RE =
@@ -288,6 +288,29 @@ function stripRepeatedHeaders(rawLines) {
 }
 
 // Ignore cover pages, metadata tables, FAQ bullets, and consent preamble before the questionnaire starts.
+const PARAM_HEADING_RE =
+  /^(?:Awareness|Usage|Familiarity with operating the service|Ease of Use)$/i;
+
+const TYPE_HINT_RE =
+  /^(?:short\s+text\s*(?:or|\/)\s*number|short\s+text|long\s+text|text\s+answer|open\s+text|paragraph|descriptive|number|numeric|integer|whole\s+number|date)$/i;
+
+const BULLET_CHARS = [
+  "•",
+  "\uf0b7",
+  "●",
+  "○",
+  "◯",
+  "◦",
+  "▪",
+  "▫",
+  "■",
+  "‣",
+  "⁃",
+  "∙",
+  "- ",
+  "* ",
+];
+
 function findQuestionnaireStart(rawLines) {
   const structuredIdx = rawLines.findIndex((l) =>
     /^(?:STRUCTURED QUESTIONNAIRE|PART\s+[IVX\d]+\s*[:.-]?\s*QUESTIONNAIRE)\s*$/i.test(
@@ -402,7 +425,7 @@ function parseOptionLine(line) {
       return { text: line.slice(prefix.length).trim(), isCheckbox: true };
     }
   }
-  for (const prefix of ["•", "○", "◯", "●", "▪", "- ", "* "]) {
+  for (const prefix of BULLET_CHARS) {
     if (line.startsWith(prefix)) {
       const text = line.slice(prefix.length).trim();
       if (text && !text.endsWith("?")) return { text, isCheckbox: false };
@@ -618,6 +641,7 @@ export function parseQuestionnaires(text, split = true) {
     }
   };
 
+  let activeServiceBase = null;
   const addNumbered = (bodyText) => {
     let cleanedNumQ = bodyText;
     if (activeScale === "matrix_awareness") {
@@ -648,6 +672,9 @@ export function parseQuestionnaires(text, split = true) {
     };
     group.questions.push(q);
     explicitChoicesStarted = false;
+    activeServiceBase = activeScale
+      ? null
+      : { label: q.label, hasSubParam: false };
     return q;
   };
 
@@ -658,16 +685,36 @@ export function parseQuestionnaires(text, split = true) {
       last.label = cleanLabel(`${last.label} ${rawLine}`);
       return;
     }
+    const cleanOpt = cleanLabel(opt.text) || opt.text;
+    if (last.choices.length === 0 && TYPE_HINT_RE.test(cleanOpt)) {
+      const hint = cleanOpt.toLowerCase();
+      if (hint.includes("long") || hint.includes("paragraph")) {
+        last.kind = "long_text";
+      } else if (
+        hint === "date"
+      ) {
+        last.kind = "date";
+      } else if (
+        /^(?:number|numeric|integer|whole\s+number)$/.test(hint) ||
+        (hint.includes("number") &&
+          /\b(?:age|years|count|number|how many)\b/i.test(last.label))
+      ) {
+        last.kind = "integer";
+      } else {
+        last.kind = "text";
+      }
+      return;
+    }
     last.choices.push({
       code: `option_${last.choices.length + 1}`,
-      label: cleanLabel(opt.text) || opt.text,
+      label: cleanOpt,
     });
     delete last.min;
     delete last.max;
     const lower = last.label.toLowerCase();
     last.kind =
       opt.isCheckbox ||
-      /multiple can be|select all|check all|tick all|multiple answers|all that apply/i.test(
+      /multiple\s+(?:options|choices|answers)|multiple\s+can\s+be|select\s+all|check\s+all|tick\s+all|all\s+that\s+apply/i.test(
         lower,
       )
         ? "multiple"
@@ -705,10 +752,14 @@ export function parseQuestionnaires(text, split = true) {
     }
     if (prev.label.length < 700) {
       prev.label = cleanLabel(`${prev.label} ${cleaned}`);
+      if (activeServiceBase && !activeServiceBase.hasSubParam) {
+        activeServiceBase.label = prev.label;
+      }
     }
   };
 
   let seenNumberedInSection = false;
+  let skippingInstructions = false;
   const processSingleSegment = (seg, isQuestionColumn = false) => {
     const line = seg.trim();
     if (!line || /^[_.\-…\s]+$/.test(line)) return;
@@ -723,6 +774,7 @@ export function parseQuestionnaires(text, split = true) {
 
     const numQ = parseNumberedQuestion(line);
     if (numQ) {
+      skippingInstructions = false;
       seenNumberedInSection = true;
       addNumbered(numQ);
       return;
@@ -730,11 +782,54 @@ export function parseQuestionnaires(text, split = true) {
 
     const opt = parseOptionLine(line);
     if (opt && !isQuestionColumn) {
+      skippingInstructions = false;
       addOptionToLast(opt, line);
       return;
     }
 
+    if (/^Instructions\s*:/i.test(line)) {
+      skippingInstructions = true;
+      return;
+    }
+
+    // Sub-parameter blocks under Section IV service items (e.g. Awareness / Usage / Familiarity / Ease of Use)
+    if (!isQuestionColumn && PARAM_HEADING_RE.test(line) && activeServiceBase) {
+      skippingInstructions = false;
+      const paramName = cleanLabel(line);
+      if (!activeServiceBase.hasSubParam) {
+        const currentQ = group.questions.at(-1);
+        if (currentQ && currentQ.kind !== "section") {
+          currentQ.label = `${activeServiceBase.label} — ${paramName}`;
+          currentQ.choices = [];
+        }
+        activeServiceBase.hasSubParam = true;
+      } else {
+        group.questions.push({
+          id: `q_import_${++counter}`,
+          label: `${activeServiceBase.label} — ${paramName}`,
+          kind: "single",
+          choices: [],
+          required: false,
+        });
+      }
+      explicitChoicesStarted = false;
+      return;
+    }
+
+    if (skippingInstructions) {
+      return;
+    }
+
     const prev = group.questions.at(-1);
+    if (
+      /^\(\s*Multiple\s+(?:options|choices|answers|selections)/i.test(line) &&
+      prev &&
+      prev.kind !== "section"
+    ) {
+      prev.label = cleanLabel(`${prev.label} ${line}`);
+      if (prev.choices.length > 0) prev.kind = "multiple";
+      return;
+    }
     const activeQuestionNeedsContinuation =
       prev &&
       prev.kind !== "section" &&
@@ -770,6 +865,7 @@ export function parseQuestionnaires(text, split = true) {
           required: false,
         });
         explicitChoicesStarted = false;
+        activeServiceBase = null;
       }
       return;
     }
@@ -782,9 +878,7 @@ export function parseQuestionnaires(text, split = true) {
     if (!rawLine || /^[_.\-…\s]+$/.test(rawLine)) continue;
     if (/^Data Analysis\s*(?:&|and)\s*Coding Guide/i.test(rawLine)) break;
     if (
-      /^(?:Research Objective|Instructions|STRUCTURED QUESTIONNAIRE)\s*:?$/i.test(
-        rawLine,
-      )
+      /^(?:Research Objective|STRUCTURED QUESTIONNAIRE)\s*:?$/i.test(rawLine)
     ) {
       continue;
     }
@@ -796,6 +890,8 @@ export function parseQuestionnaires(text, split = true) {
       activeScale = null;
       explicitChoicesStarted = false;
       seenNumberedInSection = false;
+      activeServiceBase = null;
+      skippingInstructions = false;
       if (split && !/^===+$/.test(heading)) {
         pushGroup();
         group = {
@@ -819,12 +915,19 @@ export function parseQuestionnaires(text, split = true) {
       continue;
     }
 
+    if (/^Instructions\s*:/i.test(rowText)) {
+      skippingInstructions = true;
+      continue;
+    }
+
     if (isLikertHeader(rowText)) {
       activeScale = "likert";
+      skippingInstructions = false;
       continue;
     }
     if (isMatrixHeader(rowText)) {
       activeScale = "matrix_awareness";
+      skippingInstructions = false;
       continue;
     }
     if (GLOBAL_NOISE_RE.test(rowText)) {
@@ -838,6 +941,19 @@ export function parseQuestionnaires(text, split = true) {
         .map((c) => c.trim())
         .filter((c) => c && !/^[_.\-…\s]+$/.test(c));
       if (!rawCells.length) continue;
+
+      // Rejoin PDF hanging-indent bullet rows like "•\tFemale" into "• Female"
+      if (
+        rawCells.length >= 2 &&
+        (/^[\u2022\uf0b7\u25cf\u25cb\u25ef\u25e6\u25aa\u25ab\u2023\u2043\u2219\u25a0\-*]$/.test(
+          rawCells[0],
+        ) ||
+          ["[ ]", "[x]", "[X]", "☐", "□", "☑"].includes(rawCells[0]))
+      ) {
+        const joinedBullet = `${rawCells[0]} ${rawCells.slice(1).join(" ")}`;
+        processSingleSegment(joinedBullet);
+        continue;
+      }
 
       const isMatrixCell = (c) =>
         GLOBAL_NOISE_RE.test(c) ||

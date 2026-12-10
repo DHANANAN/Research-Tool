@@ -4514,7 +4514,7 @@ function InviteModal({ busy, onClose, onSave }) {
   );
 }
 function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
-  const [split, setSplit] = useState(true),
+  const [split, setSplit] = useState(false),
     [batch, setBatch] = useState([]),
     [selectedIndexes, setSelectedIndexes] = useState([]),
     [created, setCreated] = useState([]);
@@ -4544,19 +4544,19 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
       sum + item.questions.filter((q) => q.kind !== "section").length,
     0,
   );
-  const run = async () => {
+  const run = async (docFile = file, splitSections = split) => {
     setBusy(true);
     setProgress(null);
     try {
       let candidate;
-      if (mode === "document") {
-        if (!file)
+      if (mode === "document" || (docFile && docFile instanceof File)) {
+        if (!docFile)
           throw new Error(
             "Choose a PDF, Word (.docx), Markdown (.md), or text (.txt) document.",
           );
-        const extracted = await readDocument(file, setProgress);
+        const extracted = await readDocument(docFile, setProgress);
         setText(extracted);
-        const candidates = parseQuestionnaires(extracted, split);
+        const candidates = parseQuestionnaires(extracted, splitSections);
         setBatch(candidates);
         setSelectedIndexes(candidates.map((_, i) => i));
         setCreated([]);
@@ -4571,7 +4571,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             `Pasted text has ${wordCount.toLocaleString()} words, exceeding the ${MAX_IMPORT_WORDS.toLocaleString()}-word maximum.`,
           );
         }
-        const candidates = parseQuestionnaires(text, split);
+        const candidates = parseQuestionnaires(text, splitSections);
         setBatch(candidates);
         setSelectedIndexes(candidates.map((_, i) => i));
         setCreated([]);
@@ -4635,7 +4635,11 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
               <input
                 type="file"
                 accept=".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,.md,.markdown,text/plain,text/markdown"
-                onChange={(event) => setFile(event.target.files?.[0] || null)}
+                onChange={(event) => {
+                  const chosen = event.target.files?.[0] || null;
+                  setFile(chosen);
+                  if (chosen) run(chosen, split);
+                }}
               />
             </label>
           ) : (
@@ -4699,7 +4703,7 @@ function ImportModal({ project, onClose, onImported, notify, onBatchCreated }) {
             <Button
               icon={busy ? LoaderCircle : Sparkles}
               disabled={busy}
-              onClick={run}
+              onClick={() => run()}
             >
               {busy
                 ? progress?.phase === "ocr"

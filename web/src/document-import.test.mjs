@@ -423,3 +423,184 @@ e. Strongly disagree
   const splitDrafts = parseQuestionnaires(icssrPdfDoc, true);
   assert.equal(splitDrafts.length, 8);
 });
+
+test("extracts 17-page bulleted ICSSR format cleanly as one questionnaire", () => {
+  const bulletedDoc = `SMART CITIES, SILENT CITIZENS
+The Impact of Digital by Default Governance on the Autonomy and Well being of the Oldest Old Population
+Funding Body: Indian Council of Social Science Research (ICSSR), Major Research Project 2025 to 2026
+Principal Investigator: Dr. Prem Chand, Associate Professor, NLU Delhi
+Research Associate: Ms. Kaveri, NLU Delhi
+Institution: National Law University, Delhi
+
+RESPONDENT DETAILS
+• Date: Date
+• Respondent Name: Person
+• Respondent City: Place
+
+INFORMED CONSENT DECLARATION
+1. As a person in the 75 and above age group and as a resident of this smart city, I am a valid respondent for this study.
+• YES
+• NO
+2. My participation is entirely voluntary.
+• YES
+• NO
+3. My responses will be used for academic research and policy analysis only and not for any commercial use.
+• YES
+• NO
+
+SECTION I: SOCIO DEMOGRAPHIC PROFILE
+1. Current age
+•\tShort text or number
+2. Gender
+•\tFemale
+•\tMale
+\uf0b7\tThird Gender
+•\tPrefer Not to Say
+3. Mother tongue or First Language
+•\tShort text
+10. Do you have these difficulties? (Multiple options can be selected)
+• Visual difficulty
+• Hearing difficulty
+• Memory difficulty
+• Movement related difficulty
+• None of the above
+
+SECTION IV: AWARENESS AND USAGE OF INDORE SMART CITY MISSION SERVICES
+Instructions: For Services 22 to 25, select one option under each of the four parameters (Awareness, Usage, Familiarity, Ease of Use).
+22. Indore 311 App
+Awareness
+• Not at all aware
+• Slightly aware
+• Moderately aware
+• Very aware
+• Extremely aware
+Usage
+• Never
+• Rarely
+• Occasionally
+• Frequently
+• Very Frequently
+Familiarity with operating the service
+• Not at all familiar
+• Slightly familiar
+• Moderately familiar
+• Very familiar
+• Extremely familiar
+Ease of Use
+• Very difficult
+• Difficult
+• Neither easy nor difficult
+• Easy
+• Very easy
+Instructions: For Services 26 to 30, select one option under each of the three parameters (Awareness, Usage, Ease of Use).
+26. Installation of Energy Efficient LED Street Lighting
+Awareness
+• Not at all aware
+• Extremely aware
+Usage
+• Never
+• Very Frequently
+Ease of Use
+• Very difficult
+• Very easy
+
+SECTION V: PERCEPTION AND USAGE OF DIGITALLY PROVIDED SMART CITY SERVICES
+33. If yes, kindly name the smart city project or services.
+• Short text
+37. Have you ever stopped going to a specific public place due to the digital nature or digital accessing ability required to visit the place? If yes, kindly choose.
+(Multiple options can be selected)
+• Government office
+• Banks
+• Not applicable
+
+SECTION VI: ANXIETY RELATING TO DIGITALLY PROVIDED SERVICES
+Instructions: Select one rating for each statement (1 equals Strongly Disagree, 2 equals Disagree, 3 equals Neutral, 4 equals Agree, 5 equals Strongly Agree).
+41. I feel nervous or worried when I am asked to use a government app, website, or digital kiosk to do something.
+• Strongly Disagree
+• Disagree
+• Neutral
+• Agree
+• Strongly Agree
+
+SECTION VIII: DIGITAL LITERACY TRAINING
+57. If yes, what is the programme name and the organising authority?
+• Short text
+
+SECTION IX: RIGHTS AND INTERESTS
+61. Do you think Age inclusive Urban Cities must be a protected right within the
+ambit of Article 21 (right to live with dignity) and Article 41 (state duty to extend
+public assistance in old age)?
+• Yes
+• Maybe
+• Neutral
+• No
+• Not sure
+63. If yes, what specific area or subject matter would you like to have these
+trainings or awareness in, or access of? (Multiple options can be selected)
+• Using smartphones and digital devices
+• Booking appointments or accessing digital healthcare and telemedicine
+services
+• Other
+`;
+
+  const unified = parseQuestionnaires(bulletedDoc, false);
+  assert.equal(unified.length, 1);
+  assert.equal(unified[0].title, "SMART CITIES, SILENT CITIZENS");
+
+  const items = unified[0].questions;
+  const sections = items.filter((q) => q.kind === "section");
+  const qs = items.filter((q) => q.kind !== "section");
+
+  assert.equal(sections.length, 6);
+  // Cover details & consent declaration must be excluded
+  assert.ok(
+    !qs.some((q) =>
+      /Respondent Name|valid respondent|Instructions:|Short text/.test(q.label),
+    ),
+  );
+
+  // Q1 Short text or number -> integer, no choices
+  assert.equal(qs[0].label, "Current age");
+  assert.equal(qs[0].kind, "integer");
+  assert.equal(qs[0].choices.length, 0);
+
+  // Q2 PUA + tab bulleted options preserved
+  assert.equal(qs[1].label, "Gender");
+  assert.equal(qs[1].choices.length, 4);
+
+  // Q3 Short text -> text, no choices
+  assert.equal(qs[2].label, "Mother tongue or First Language");
+  assert.equal(qs[2].kind, "text");
+  assert.equal(qs[2].choices.length, 0);
+
+  // Q10 Multiple options can be selected -> multiple
+  assert.equal(qs[3].kind, "multiple");
+  assert.equal(qs[3].choices.length, 5);
+
+  // Q22 split cleanly across its 4 parameters
+  assert.equal(qs[4].label, "Indore 311 App — Awareness");
+  assert.equal(qs[4].choices.length, 5);
+  assert.equal(qs[5].label, "Indore 311 App — Usage");
+  assert.equal(qs[5].choices.length, 5);
+  assert.equal(qs[6].label, "Indore 311 App — Familiarity with operating the service");
+  assert.equal(qs[7].label, "Indore 311 App — Ease of Use");
+  // Q26 Ease of Use did not absorb Instructions line onto "Very easy"
+  assert.equal(qs[10].choices[1].label, "Very easy");
+
+  // Q33 & Q57 Short text hints
+  assert.equal(qs[11].kind, "text");
+  assert.equal(qs[11].choices.length, 0);
+
+  // Q37 wrapped "(Multiple options can be selected)"
+  assert.equal(qs[12].kind, "multiple");
+  assert.equal(qs[12].choices.length, 3);
+
+  // Q61 & Q63 wrapped labels & wrapped choices
+  const q63 = qs.find((q) => q.label.includes("specific area or subject matter"));
+  assert.equal(q63?.kind, "multiple");
+  assert.equal(q63?.choices.length, 3);
+  assert.equal(
+    q63?.choices[1].label,
+    "Booking appointments or accessing digital healthcare and telemedicine services",
+  );
+});
